@@ -367,31 +367,29 @@ enum HotKey: UInt32 {
   func mark() {
     if !shown.hasSuffix(" !") { lamp(shown + " !") }
   }
-  func picture(_ label: String, on: Bool) -> NSImage {
-    let text = NSAttributedString(
-      string: label,
-      attributes: [
-        .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: on ? .bold : .regular),
-        .foregroundColor: on ? NSColor.white : NSColor.black,
-      ])
-    let size = text.size()
-    let image = NSImage(size: NSSize(width: ceil(size.width) + 10, height: 20), flipped: false) {
-      if on {
-        NSColor.systemRed.setFill()
-        NSBezierPath(roundedRect: $0, xRadius: 5, yRadius: 5).fill()
-      }
-      text.draw(at: NSPoint(x: 5, y: ($0.height - size.height) / 2))
+  private static let bird: NSImage? = {
+    let image = Bundle.main.image(forResource: "menu-36")
+    image?.size = NSSize(width: 18, height: 18)
+    return image
+  }()
+  // Black or white as the menu bar needs it, unless there is something to tell.
+  func icon(_ color: NSColor?) -> NSImage? {
+    guard let bird = Self.bird, let color else {
+      Self.bird?.isTemplate = true
+      return Self.bird
+    }
+    return NSImage(size: bird.size, flipped: false) {
+      bird.draw(in: $0)
+      color.setFill()
+      $0.fill(using: .sourceIn)
       return true
     }
-    // The menu bar picks black or white itself.
-    image.isTemplate = !on
-    return image
   }
   func lamp(_ label: String) {
-    let on = label.hasPrefix("●")
-    // Drawn as a picture: menu bar managers tell items apart by their title, and a clock in the
-    // title makes each second look like another app.
-    item.button?.image = picture(label, on: on)
+    // Only a picture: the words are in the lamp. And menu bar managers tell items apart by title, so a
+    // clock in it would look like another app every second.
+    let alert = label.hasSuffix("!") || label.hasPrefix("⚠") || label.hasPrefix("◌")
+    item.button?.image = icon(alert ? .systemOrange : label.hasPrefix("●") ? .systemRed : nil)
     item.button?.setAccessibilityTitle("Runon")
     item.button?.setAccessibilityValue(label)
     shown = label

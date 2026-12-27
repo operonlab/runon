@@ -24,7 +24,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" || fail "cannot create 
 cp .build/release/Runon "$APP/Contents/MacOS/Runon" || fail "no executable"
 # The symbol table names the folders of the machine it was built on.
 strip -S -x "$APP/Contents/MacOS/Runon" || fail "strip failed"
-cp assets/icon/AppIcon.icns LICENSE "$APP/Contents/Resources/" || fail "no icon or license"
+cp assets/icon/AppIcon.icns assets/icon/menu-36.png LICENSE "$APP/Contents/Resources/" || fail "no icon or license"
 scripts/localize.sh "$APP/Contents/Resources" || fail "cannot compile the translations"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

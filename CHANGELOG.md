@@ -4,6 +4,8 @@
 
 ## [0.1.1] - 2026-12-27
 
+- The menu bar item is a small lyrebird, red while Runon listens. The words stay in the lamp and are no
+  longer shown twice.
 - Menu bar managers such as Thaw no longer show a new Runon icon for every second of recording. Icons they
   already collected can be removed in the manager.
 
