@@ -29,7 +29,7 @@ import AppKit
 
   init() {
     super.init(
-      contentRect: NSRect(x: 0, y: 0, width: 400, height: 250),
+      contentRect: NSRect(x: 0, y: 0, width: 460, height: 250),
       styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: false)
     title = String(localized: "最後一步")
     level = .floating
@@ -59,13 +59,16 @@ import AppKit
     let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
     if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
   }
-  func begin() {
+  func show() {
     status.stringValue = String(localized: "已經在清單裡的話，把開關打開就好")
-    openSettings()
     if let area = NSScreen.main?.visibleFrame {
       setFrameOrigin(NSPoint(x: area.maxX - frame.width - 24, y: area.midY - frame.height / 2))
     }
     orderFrontRegardless()
+  }
+  func begin() {
+    openSettings()
+    show()
     watch?.cancel()
     watch = Task { [weak self] in
       while !Task.isCancelled {

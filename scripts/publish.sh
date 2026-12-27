@@ -1,6 +1,8 @@
 #!/bin/bash
 # Publishes the disk image scripts/release.sh built, as a draft first, public only once GitHub's digest of
 # each file equals the local one.   scripts/publish.sh <version> <notes.md>
+# Then moves the Homebrew cask (operonlab/homebrew-tap, Casks/runon.rb) to it, once the download works.
+# RELEASE_TRAILER, if set, is appended to the cask's commit message.
 # Push main and the tag v<version> before. After a failure, deal with what it names and run it again.
 set -u
 fail() { echo "publish: $*" >&2; exit 1; }
@@ -22,4 +24,57 @@ tagged=$(gh api "repos/$repo/commits/refs/tags/v$ver" --jq .sha) || fail "$repo 
 why=$(publish_checked "$repo" "v$ver" "Runon $ver" "$notes" "$dmg" "$dmg.sha256") || fail "$why"
 url=https://github.com/$repo/releases/download/v$ver/Runon-$ver.dmg
 why=$(wait_for_download "$url" "$(cat "$dmg.sha256")" 20 6) || fail "$why"
+
+tap=operonlab/homebrew-tap
+work=$(mktemp -d "${TMPDIR:-/tmp}/runon-publish.XXXXXX") || fail "cannot make a work folder"
+trap 'rm -rf "$work"' EXIT
+gh repo clone "$tap" "$work/tap" -- -q || fail "cannot clone $tap"
+mkdir -p "$work/tap/Casks"
+cat > "$work/tap/Casks/runon.rb" <<EOF
+cask "runon" do
+  version "$ver"
+  sha256 "$(cat "$dmg.sha256")"
+
+  url "https://github.com/$repo/releases/download/v#{version}/Runon-#{version}.dmg"
+  name "Runon"
+  desc "Dictation that stays on and types where the cursor is"
+  homepage "https://github.com/$repo"
+
+  depends_on arch: :arm64
+  depends_on macos: :golden_gate
+
+  app "Runon.app"
+
+  # Signed with Runon's own certificate but not notarized: without this, Gatekeeper refuses to open the
+  # downloaded app. The signature stays, and it is what keeps the privacy grants across updates.
+  postflight_steps do
+    run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/Runon.app"]
+  end
+
+  uninstall quit: "com.operonlab.runon"
+
+  # The dictionary and the journal of what was dictated go too.
+  zap trash: [
+    "~/Library/Application Support/Runon",
+    "~/Library/Logs/Runon",
+    "~/Library/Preferences/com.operonlab.runon.plist",
+  ]
+
+  caveats <<~EOS
+    Open Runon and press Option-Z. It asks for the microphone and shows how to
+    allow Accessibility. Updates keep these grants.
+  EOS
+end
+EOF
+git -C "$work/tap" add Casks/runon.rb
+if git -C "$work/tap" diff --cached --quiet; then
+  echo "publish: the cask already points at $ver"
+else
+  message="runon $ver"
+  [ -z "${RELEASE_TRAILER:-}" ] || message="$message"$'\n\n'"$RELEASE_TRAILER"
+  git -C "$work/tap" -c user.name=operonlab -c user.email=noreply@operonlab.invalid \
+    commit -q -m "$message" || fail "cannot commit the cask"
+  git -C "$work/tap" push -q origin HEAD || fail "push to $tap failed; run this again"
+fi
 echo "publish: Runon $ver is out: https://github.com/$repo/releases/tag/v$ver"
+echo "  brew install --cask operonlab/tap/runon   (later: brew update && brew upgrade --cask runon)"

@@ -4,14 +4,18 @@
 
 <p align="center"><b>一直開著的語音輸入，字直接打在游標那裡。</b></p>
 
+<p align="center"><a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a> <img alt="macOS 27" src="https://img.shields.io/badge/macOS-27%2B-black"> <img alt="Apple silicon" src="https://img.shields.io/badge/Apple%20silicon-arm64-555"> <a href="https://github.com/operonlab/runon/releases"><img alt="Release" src="https://img.shields.io/github/v/release/operonlab/runon"></a></p>
+
 <p align="center"><a href="README.md">English</a> · 繁體中文 · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a></p>
 
 Runon 是 Mac 選單列上的小程式。按 ⌥Z 開始講話，字就出現在游標的位置，用哪個 App 都可以。中間停下來想一想也不會斷。
 辨識用的是 Apple 自己的技術，在你的 Mac 上完成。
 
+> **目前狀態：早期版本（0.1）。** 剛推出，到現在只在一台 Mac 上用過，難免有粗糙的地方。
+
 <p align="center"><img src="docs/lamp.png" width="740" alt="收音時螢幕上方的紅燈，四種語言"></p>
 
-## 它會做什麼
+## 特點
 
 - **一直開著。** 停頓不會結束。安靜 30 秒就待命，再開口就接著聽；安靜 30 分鐘才停止。
 - **打在游標位置。** 不跳視窗、不搶焦點，也絕對不會替你按 Enter。
@@ -20,15 +24,30 @@ Runon 是 Mac 選單列上的小程式。按 ⌥Z 開始講話，字就出現在
 - **自己的字典。** 人名和術語可以設定「聽到什麼、要寫成什麼」，下一句就生效。
 - **盡量不掉字。** 打不進去的字會留在視窗裡。萬一當掉，下次打開會把最後那段錄音轉成字。
 
+## 畫面
+
+| 沒送出的字和字典 | 開權限 |
+|---|---|
+| <img src="docs/screenshots/zh-Hant-window.png" alt="視窗裡有一句沒打出去的話，下面是字典"> | <img src="docs/screenshots/zh-Hant-guide.png" alt="可以拖進「輔助使用」清單的 Runon 圖示"> |
+
+## 為什麼是琴鳥
+
+琴鳥聽見森林裡的聲音，就能唱出來。
+
 ## 安裝
 
-1. 從 [Releases](https://github.com/operonlab/runon/releases) 下載 `Runon-<版本>.dmg`，打開後把 Runon 拖進「應用程式」。
-2. 打開 Runon。它沒有經過 Apple 公證，第一次會被擋下來：到「系統設定」›「隱私權與安全性」，按「強制打開」。
-3. 按 ⌥Z，允許使用麥克風，再把畫面上的圖示拖進「輔助使用」清單。macOS 規定要有這個權限，才能把字打進別的 App。
+| | macOS 27 以上，Apple 晶片 |
+|---|---|
+| 下載 | 用 Homebrew，或從 [Releases](https://github.com/operonlab/runon/releases) 拿 `Runon-<版本>.dmg`，把 Runon 拖進「應用程式」 |
+| 第一次打開 | 用 Homebrew 裝的可以直接打開。從 DMG 裝的沒有經過 Apple 公證，要到「系統設定」›「隱私權與安全性」按「強制打開」 |
+| 權限 | 「麥克風」，還有把字打進別的 App 要用的「輔助使用」 |
+| 更新 | `brew upgrade --cask runon`，或先結束 Runon，再換掉「應用程式」裡的舊版 |
 
-每一版都用同一張憑證簽章，macOS 就是靠它認權限的，所以更新後應該不會再問一次。
+```bash
+brew install --cask operonlab/tap/runon
+```
 
-需要 macOS 27 和 Apple 晶片。
+第一次按 ⌥Z，Runon 會帶你開好這兩個權限：先允許麥克風，再把畫面上的圖示拖進「輔助使用」清單。每一版都用同一張憑證簽章，更新後權限會留著。
 
 ## 快捷鍵
 
@@ -58,7 +77,7 @@ defaults write com.operonlab.runon switchKey d
 
 日文和韓文介面還沒有母語者看過，歡迎指正。
 
-## 隱私
+## 隱私與網路
 
 | | |
 |---|---|
@@ -74,7 +93,17 @@ defaults write com.operonlab.runon switchKey d
 - 停頓的地方如果辨識沒給標點，Runon 會留一個空格。
 - 密碼欄打不進去。
 
-## 自己建置
+## 疑難排解
+
+| 狀況 | 檢查 |
+|---|---|
+| 按 ⌥Z 沒反應 | 可能被別的 App 用掉了。打開選單，有 ⚠ 的那行會說明。要換字母，看[快捷鍵](#快捷鍵) |
+| 有在收音，字卻沒出來 | 「系統設定」›「隱私權與安全性」›「輔助使用」裡的 Runon 有沒有打開，游標是不是在可以打字的地方。沒打出去的字在視窗裡 |
+| 某個語言開不起來 | 第一次用要下載，需要網路 |
+| 常聽錯某些詞 | 加進字典。環境安靜最有幫助 |
+| 紀錄檔 | `~/Library/Logs/Runon/events.log` |
+
+## 從原始碼建置
 
 需要 Xcode 27 和 Python 3：
 
@@ -85,10 +114,10 @@ RUNON_SIGN_IDENTITY=- scripts/make-app.sh    # dist/Runon.app
 
 臨時簽章（`-`）每次建置都不一樣，macOS 會每次重新要權限。用自己的憑證就不會。
 
-## 為什麼是琴鳥
+## 支援
 
-琴鳥聽見森林裡的聲音，就能唱出來。
+有空就維護，歡迎回報問題和送 PR，但不保證多久回覆。更新內容記在 [CHANGELOG.md](CHANGELOG.md)（英文）。
 
 ## 授權
 
-[MIT](LICENSE)。有空就維護，歡迎回報問題和送 PR。
+[MIT](LICENSE)

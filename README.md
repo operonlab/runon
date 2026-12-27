@@ -12,9 +12,11 @@ Runon is a small menu bar app for the Mac. Press ⌥Z and talk; the words appear
 whatever app you are using. It keeps listening through pauses, for as long as you keep coming back to
 it. Recognition is Apple's own and runs on your Mac.
 
+> **Status: early (0.1).** New, and so far used on one Mac. Expect rough edges.
+
 <p align="center"><img src="docs/lamp.png" width="740" alt="The red lamp at the top of the screen while Runon listens, in four languages"></p>
 
-## What it does
+## What sets it apart
 
 - **Stays on.** A pause does not end it. After 30 seconds of quiet it stands by and picks up when you
   speak again; after 30 minutes of quiet it stops.
@@ -26,19 +28,32 @@ it. Recognition is Apple's own and runs on your Mac.
 - **Loses nothing it can help.** Text that could not be typed waits in a window. After a crash, the
   last recording is turned into text at the next start.
 
+## The app
+
+| Unsent text and dictionary | Permission step |
+|---|---|
+| <img src="docs/screenshots/en-window.png" alt="The window with a sentence that could not be typed, and the dictionary row below it"> | <img src="docs/screenshots/en-guide.png" alt="The panel with the Runon icon to drag into the Accessibility list"> |
+
+## Why a lyrebird
+
+A lyrebird listens to the forest and gives back what it hears.
+
 ## Install
 
-1. Download `Runon-<version>.dmg` from [Releases](https://github.com/operonlab/runon/releases), open it
-   and drag Runon to Applications.
-2. Open Runon. It is not notarized by Apple, so macOS blocks the first launch: go to System Settings ›
-   Privacy & Security and choose **Open Anyway**.
-3. Press ⌥Z. Allow the microphone, then drag the icon Runon shows you into the **Accessibility** list.
-   macOS requires that before an app may type into others.
+| | macOS 27 or later, Apple silicon |
+|---|---|
+| Get it | Homebrew, or `Runon-<version>.dmg` from [Releases](https://github.com/operonlab/runon/releases): drag Runon to Applications |
+| First launch | From Homebrew it just opens. From the disk image: not notarized by Apple, so System Settings › Privacy & Security › **Open Anyway** |
+| Allow | **Microphone**, and **Accessibility** to type into other apps |
+| Update | `brew upgrade --cask runon`, or quit Runon and replace it in Applications |
 
-Every release is signed with the same certificate, which is what macOS ties these permissions to, so an
-update should not ask again.
+```bash
+brew install --cask operonlab/tap/runon
+```
 
-Requires macOS 27 and Apple silicon.
+Press ⌥Z the first time and Runon leads you through both permissions: allow the microphone, then drag the
+icon it shows you into the Accessibility list. Every release is signed with the same certificate, so updates
+keep the permissions.
 
 ## Shortcuts
 
@@ -72,7 +87,7 @@ the dictionary helps with the ones that do not. For a whole sentence in another 
 The Japanese and Korean interface texts have not been checked by a native speaker. Corrections are
 welcome.
 
-## Privacy
+## Privacy and network
 
 | | |
 |---|---|
@@ -82,14 +97,24 @@ welcome.
 | Network | Only to download a language from Apple. No account, no telemetry |
 | Clipboard | Runon pastes, then puts back what you had copied |
 
-## Known limits
+## Known limitations
 
 - Text is typed while you are still speaking and is not changed afterwards. Now and then the recognizer
   thinks better of a word after it was typed.
 - Where the recognizer leaves no punctuation at a pause, Runon leaves a space.
 - Nothing can be typed into password fields.
 
-## Build it yourself
+## Troubleshooting
+
+| Problem | Check |
+|---|---|
+| ⌥Z does nothing | Another app may use it. Open the menu: a line with ⚠ says so. Choose another letter as shown under [Shortcuts](#shortcuts) |
+| It listens, but nothing is typed | Accessibility is on for Runon in System Settings › Privacy & Security, and the cursor is in a place that takes text. What was not typed is in the window |
+| A language does not start | The first use needs a network connection for the download |
+| Words come out wrong | Add them to the dictionary. A recording in a quiet room helps more than anything else |
+| Logs | `~/Library/Logs/Runon/events.log` |
+
+## Build from source
 
 With Xcode 27 and Python 3:
 
@@ -101,10 +126,11 @@ RUNON_SIGN_IDENTITY=- scripts/make-app.sh    # dist/Runon.app
 An ad-hoc signature (`-`) changes with every build, so macOS asks for the permissions again each time. Use
 a certificate of your own to avoid that.
 
-## Why a lyrebird
+## Support
 
-A lyrebird listens to the forest and gives back what it hears.
+Runon is maintained on a best-effort basis: issues and pull requests are welcome, with no promised response
+time. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-[MIT](LICENSE). Maintained on a best-effort basis; issues and pull requests are welcome.
+[MIT](LICENSE)

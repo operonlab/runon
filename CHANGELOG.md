@@ -6,6 +6,7 @@
 
 - The menu bar item is a small lyrebird, red while Runon listens. The words stay in the lamp and are no
   longer shown twice.
+- Installs and updates with Homebrew: `brew install --cask operonlab/tap/runon`.
 - Menu bar managers such as Thaw no longer show a new Runon icon for every second of recording. Icons they
   already collected can be removed in the manager.
 

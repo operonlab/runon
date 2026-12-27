@@ -129,7 +129,11 @@ enum HotKey: UInt32 {
     Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
       Task { @MainActor in self.tick() }
     }
+    // For the pictures in the README.
+    let arguments = UserDefaults.standard
+    panel.editor.string = arguments.string(forKey: "previewText") ?? ""
     panel.orderFrontRegardless()
+    if arguments.bool(forKey: "previewGuide") { guide.show() }
     func write(_ menu: NSMenu, _ indent: String) {
       for item in menu.items where !item.isHidden {
         print(indent + (item.isSeparatorItem ? "—" : (item.state == .on ? "✓ " : "") + item.title))
