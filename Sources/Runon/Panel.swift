@@ -45,7 +45,7 @@ final class DraftPanel: NSPanel {
       label.lineBreakMode = .byTruncatingTail
       label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
-    original.placeholderString = String(localized: "原字（繁體）")
+    original.placeholderString = String(localized: "原字")
     replacement.placeholderString = String(localized: "改成")
     mode.addItems(withTitles: [String(localized: "只提示"), String(localized: "直接換")])
     panes.addItem(withTitle: String(localized: "請更新 pane"))

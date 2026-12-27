@@ -10,6 +10,8 @@ public struct StableText {
   // How many letters came before the latest pause, and when the last of them did. Letters, not
   // characters: commas come and go in front of it.
   private var pause: Int?
+  private var breathed = false
+  private var behind = false
   private var spoke: ContinuousClock.Instant?
   public init(hold: Duration = .milliseconds(500)) { self.hold = hold }
 
@@ -19,13 +21,23 @@ public struct StableText {
     let letters = next.count { $0.isLetter || $0.isNumber }
     let before = text.count { $0.isLetter || $0.isNumber }
     if letters > before {
-      if let spoke, before > 0, spoke.duration(to: now) >= Self.breath { pause = before }
+      if let spoke, before > 0, breathed, spoke.duration(to: now) >= Self.breath {
+        pause = before
+        breathed = false
+      }
       spoke = now
     }
     since = Array(since.prefix(same)) + Array(repeating: now, count: next.count - same)
     text = next
-    if same < given { given = Self.resume(typed, in: next) }
+    // Also while less has come back than was already typed: after a failure it all comes again.
+    if same < given || behind {
+      given = Self.resume(typed, in: next)
+      behind = !next[given...].contains { $0.isLetter || $0.isNumber }
+    }
   }
+  // The speaker was quiet for a moment. Late words alone do not prove it: the recognizer lags at
+  // times.
+  public mutating func breathe() { breathed = true }
   public mutating func take(at now: ContinuousClock.Instant) -> String {
     var end = given
     while end < text.count, since[end].duration(to: now) >= patience(end) { end += 1 }
@@ -54,6 +66,7 @@ public struct StableText {
     let rest = joined(
       whole.dropFirst(done), opening: typed.isEmpty, resumed: done == resumption())
     typed = []
+    behind = false
     pause = nil
     spoke = nil
     text = []

@@ -334,6 +334,7 @@ private func fixture() throws -> URL {
     var steps = steps[...]
     for ms in stride(from: 0, through: 8000, by: 100) {
       while let step = steps.first, step.0 <= ms {
+        if ms >= 1600 { s.breathe() }
         s.update(step.1, at: at(ms))
         steps.removeFirst()
       }
@@ -353,6 +354,12 @@ private func fixture() throws -> URL {
   #expect(
     say([(0, "今天，天氣很好"), (1600, "今天，天氣很好我們"), (2300, "今天天氣很好我們去")], final: "今天天氣很好我們去玩")
       == "今天，天氣很好 我們去玩")
+  // Late words without a silence are only a slow recognizer.
+  var slow = StableText()
+  slow.update("時間夠久", at: at(0))
+  let first = slow.take(at: at(1000))
+  slow.update("時間夠久有時候", at: at(2000))
+  #expect(first + slow.finish("時間夠久有時候") == "時間夠久有時候")
   // No pause, no space; and none in Japanese.
   #expect(say([(0, "時間夠久"), (700, "時間夠久有時候")], final: "時間夠久有時候") == "時間夠久有時候")
   #expect(say([(0, "行きました"), (1600, "行きました明日")], final: "行きました明日") == "行きました明日")
@@ -370,4 +377,50 @@ private func fixture() throws -> URL {
   s.update("我現在這樣試試", at: at(1600))
   #expect(s.take(at: at(2200)) == "試")
   #expect(s.take(at: at(2900)) == "試")
+}
+
+@Test func automaticLanguageFollowsTheMac() async {
+  func pick(_ preferred: String...) async -> String {
+    Languages.id(await Languages.automatic(preferred))
+  }
+  #expect(await pick("zh-Hant-TW", "en-TW") == "zh-TW")
+  #expect(await pick("zh-Hans-CN") == "zh-CN")
+  #expect(await pick("ja-TW") == "ja-JP")
+  #expect(await pick("fr") == "fr-FR")
+  #expect(await pick("en") == "en-US")
+  #expect(await pick("xx", "ko-KR") == "ko-KR")
+  #expect(await pick("xx") == "en-US")
+}
+
+@Test func textHeardAgainIsTypedOnce() {
+  let t0 = ContinuousClock.now
+  func at(_ ms: Int) -> ContinuousClock.Instant { t0.advanced(by: .milliseconds(ms)) }
+  var s = StableText()
+  s.update("昨天我把新版本", at: at(0))
+  #expect(s.take(at: at(600)) == "昨天我把新版本")
+  s.update("", at: at(700))
+  s.update("昨天", at: at(900))
+  s.update("昨天我把", at: at(1000))
+  #expect(s.take(at: at(1700)) == "")
+  s.update("昨天我把新版本裝好", at: at(1800))
+  #expect(s.take(at: at(2400)) == "裝好")
+  #expect(s.finish("昨天我把新版本裝好了") == "了")
+}
+
+@Test func onlyTypesWhereTextGoes() {
+  func ok(_ role: String?, _ app: String = "com.example.app", editable: Bool = false) -> Bool {
+    TypingPlace.accepts(role: role, editable: editable, app: app)
+  }
+  let finder = "com.apple.finder"
+  #expect(!ok("AXList", finder))
+  #expect(!ok("AXTable", finder))
+  #expect(!ok(nil, finder))
+  #expect(ok("AXTextField", finder))
+  #expect(!ok("AXButton"))
+  #expect(!ok("AXLink"))
+  #expect(ok("AXTextArea"))
+  // A terminal reports only its window, a spreadsheet its cell, some apps nothing at all.
+  #expect(ok("AXWindow"))
+  #expect(ok("AXCell"))
+  #expect(ok(nil))
 }

@@ -4,6 +4,23 @@ import AppKit
   func send(_ text: String) throws
 }
 
+// Whether text may be pasted where the keyboard focus is.
+public enum TypingPlace {
+  // Pasting text here does something else or nothing. Tables and cells are missing on purpose:
+  // spreadsheets take text there. So are windows, groups and web pages: terminals and many other apps
+  // say no more than that about a place that does take text.
+  private static let others: Set<String> = [
+    "AXList", "AXOutline", "AXBrowser", "AXButton", "AXLink", "AXImage", "AXCheckBox",
+    "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXSlider",
+  ]
+  public static func accepts(role: String?, editable: Bool, app: String?) -> Bool {
+    if editable || ["AXTextField", "AXTextArea", "AXComboBox"].contains(role) { return true }
+    // The Finder turns pasted text into a file.
+    if app == "com.apple.finder" { return false }
+    return role.map { !others.contains($0) } ?? true
+  }
+}
+
 public struct ClipboardTarget: OutputTarget {
   public init() {}
   public func send(_ text: String) throws {

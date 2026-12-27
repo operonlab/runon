@@ -25,11 +25,13 @@ cp .build/release/Runon "$APP/Contents/MacOS/Runon" || fail "no executable"
 # The symbol table names the folders of the machine it was built on.
 strip -S -x "$APP/Contents/MacOS/Runon" || fail "strip failed"
 cp assets/icon/AppIcon.icns LICENSE "$APP/Contents/Resources/" || fail "no icon or license"
+scripts/localize.sh "$APP/Contents/Resources" || fail "cannot compile the translations"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hant</string><string>ja</string><string>ko</string></array>
 <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
 <key>CFBundleExecutable</key><string>Runon</string>
 <key>CFBundleName</key><string>Runon</string>

@@ -48,7 +48,7 @@ enum HotKey: UInt32 {
   let flipItem = NSMenuItem(title: "", action: #selector(flip), keyEquivalent: "")
   var mic: AppleSpeechSource?
   var preparing = false
-  var fetching: (task: Task<Void, Never>, language: Locale)?
+  var fetching: (task: Task<Void, Never>, language: Locale, start: Bool)?
   var flashing: Task<Void, Never>?
   var transcript: Transcript?
   var source: (any InputSource)?
@@ -82,12 +82,8 @@ enum HotKey: UInt32 {
     panel.onSent = { [weak self] in self?.panel.clearDraft() }
     lamp(stoppedLabel)
     if misplaced() { return }
-    if CommandLine.arguments.contains("--lamp-preview") {
-      began = Date()
-      lamp("● " + String(localized: "收音中"))
-      Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
-        Task { @MainActor in self.tick() }
-      }
+    if CommandLine.arguments.contains("--preview") {
+      preview(menu)
       return
     }
     panel.toggle.target = self
@@ -125,6 +121,31 @@ enum HotKey: UInt32 {
       await choice.load()
       showLanguage()
       await recover()
+    }
+  }
+  // Shows the lamp and the window and prints the menu, without the microphone or the shortcuts.
+  func preview(_ menu: NSMenu) {
+    lamp(withTag("● " + String(localized: "收音中")))
+    Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+      Task { @MainActor in self.tick() }
+    }
+    panel.orderFrontRegardless()
+    func write(_ menu: NSMenu, _ indent: String) {
+      for item in menu.items where !item.isHidden {
+        print(indent + (item.isSeparatorItem ? "—" : (item.state == .on ? "✓ " : "") + item.title))
+        if let below = item.submenu { write(below, indent + "    ") }
+      }
+    }
+    Task {
+      await choice.load()
+      languageItem.title = String(localized: "聽寫語言：\(choice.name(choice.primary))")
+      if let other = choice.other(than: active) {
+        flipItem.isHidden = false
+        flipItem.title =
+          String(localized: "切換成 \(choice.name(other))") + "  " + HotKey.flip.label
+      }
+      write(menu, "")
+      fflush(stdout)
     }
   }
   var stoppedLabel: String { "■ " + String(localized: "已停止") }
@@ -187,17 +208,19 @@ enum HotKey: UInt32 {
   }
   // Downloads a language once. The first start on a new Mac comes through here as well.
   func fetch(_ language: Locale, then start: Bool = false) {
+    // A start that was waiting for another download still counts.
+    let start = start || fetching?.start ?? false
     if let fetching {
-      if choice.same(fetching.language, language) && !start { return }
+      if choice.same(fetching.language, language) && fetching.start == start { return }
       fetching.task.cancel()
     }
-    let name = choice.name(language)
+    let name = Languages.localName(language)
     record("download", Languages.id(language))
     let task = Task {
       var failure: Error?
       do {
         try await Languages.download(
-          language, keeping: [choice.primary, choice.second].compactMap { $0 }
+          language, keeping: [choice.primary, choice.second, active].compactMap { $0 }
         ) { [weak self] done in
           guard let self, !Task.isCancelled, mic == nil else { return }
           lamp("◌ " + String(localized: "下載\(name)") + " \(Int(done * 100))%")
@@ -215,10 +238,11 @@ enum HotKey: UInt32 {
       if let failure {
         warn(String(localized: "\(name)下載失敗，沒有開始收音。") + " " + failure.localizedDescription)
       } else if start {
-        begin()
+        // The choice may have changed meanwhile.
+        if choice.isInstalled(choice.current) { begin() } else { fetch(choice.current, then: true) }
       }
     }
-    fetching = (task, language)
+    fetching = (task, language, start)
   }
   func withTag(_ label: String) -> String {
     let tag = choice.tag(active)
@@ -229,32 +253,42 @@ enum HotKey: UInt32 {
   }
   // Audio still on disk means the last run died before its text was done.
   func recover() async {
-    do {
-      for folder in try Leftover.folders() {
-        var text = ""
-        for (audio, language) in try Leftover.join(folder) {
-          let file = AudioFileSource(
-            url: audio, language: language.isEmpty ? choice.primary : Locale(identifier: language),
-            vocabulary: panel.dictionary?.vocabulary ?? [])
-          let reading = Task { await file.start() }
-          for await event in file.events {
-            if case .final(let raw, _) = event { text += try transcript?.preview(raw) ?? raw }
-            if case .status(.failed(let reason)) = event { throw VoiceError(reason) }
-          }
-          await reading.value
-        }
-        if !text.isEmpty {
-          panel.append(text)
-          try transcript?.edit(panel.editor.string)
-          record("recovered text", String(text.count))
-          warn(String(localized: "上次沒有正常結束，救回的字在視窗裡"))
-        }
-        try FileManager.default.removeItem(at: folder)
-      }
-    } catch {
+    let folders: [URL]
+    do { folders = try Leftover.folders() } catch {
       record("recoverFailed", error.localizedDescription)
-      warn(String(localized: "上次的錄音救不回來，檔案還留著。") + " " + error.localizedDescription)
+      return
     }
+    // One that cannot be read must not keep the others from being tried.
+    for folder in folders {
+      do { try await recover(folder) } catch {
+        record("recoverFailed", error.localizedDescription)
+        warn(
+          String(localized: "上次的錄音救不回來，檔案還留著。") + " " + error.localizedDescription)
+      }
+    }
+  }
+  func recover(_ folder: URL) async throws {
+    var text = ""
+    for (audio, language) in try Leftover.join(folder) {
+      let file = AudioFileSource(
+        url: audio, language: language.isEmpty ? choice.primary : Locale(identifier: language),
+        vocabulary: panel.dictionary?.vocabulary ?? [])
+      let reading = Task { await file.start() }
+      var failure: String?
+      for await event in file.events {
+        if case .final(let raw, _) = event { text += try transcript?.preview(raw) ?? raw }
+        if case .status(.failed(let reason)) = event { failure = reason }
+      }
+      await reading.value
+      if let failure { throw VoiceError(failure) }
+    }
+    if !text.isEmpty {
+      panel.append(text)
+      try transcript?.edit(panel.editor.string)
+      record("recovered text", String(text.count))
+      warn(String(localized: "上次沒有正常結束，救回的字在視窗裡"))
+    }
+    try FileManager.default.removeItem(at: folder)
   }
   // Without a main menu an agent app gets no standard editing shortcuts.
   func editMenu() -> NSMenu {
@@ -393,6 +427,11 @@ enum HotKey: UInt32 {
     guard source != nil else { return .terminateNow }
     quitting = true
     stop("quit")
+    // Whatever is left then is still on disk and becomes text at the next start.
+    Task {
+      try? await Task.sleep(for: .seconds(15))
+      NSApp.reply(toApplicationShouldTerminate: true)
+    }
     return .terminateLater
   }
   @objc func toggle() {
@@ -456,6 +495,7 @@ enum HotKey: UInt32 {
           if case .partial(let text, _) = event {
             live.update(try transcript.preview(text), at: .now)
           }
+          if case .breath = event { live.breathe() }
           if let segment = try transcript.consume(event) {
             deliver(live.finish(segment.processed))
             panel.suggestions.stringValue = transcript.suggestions.map {
@@ -484,11 +524,11 @@ enum HotKey: UInt32 {
             panel.showMessage(String(localized: "收音中。下方是即時辨識，上方的字可以直接改"))
           case .stalled:
             record("stalled")
-            deliver(live.abandon())
             lamp("⚠ " + String(localized: "中斷"))
             panel.showMessage(String(localized: "收音或辨識中斷，正在重試"))
           case .failed(let reason):
             record("failed")
+            deliver(live.abandon())
             warn(reason)
             stopping = "failed"
           case .stopped: record("stopped")
@@ -500,10 +540,10 @@ enum HotKey: UInt32 {
       record("stop", stopping ?? "ended")
       idle?.cancel()
       NSSound(named: "Pop")?.play()
+      await choice.refresh()
       source = nil
       self.mic = nil
       stopping = nil
-      await choice.refresh()
       showLanguage()
       lamp(stoppedLabel)
       if !notice.isHidden { mark() }

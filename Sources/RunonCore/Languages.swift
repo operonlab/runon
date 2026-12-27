@@ -9,12 +9,17 @@ public enum Languages {
   public static func automatic(_ preferred: [String] = Locale.preferredLanguages) async -> Locale {
     for language in preferred {
       if let match = await DictationTranscriber.supportedLocale(
-        equivalentTo: Locale(identifier: language))
+        equivalentTo: Locale(identifier: full(language)))
       {
         return match
       }
     }
     return Locale(identifier: "en-US")
+  }
+  // "fr" alone would match any region; its usual one is France.
+  private static func full(_ id: String) -> String {
+    let language = Locale(identifier: id)
+    return language.region == nil ? language.language.maximalIdentifier : id
   }
   public static func supported() async -> [Locale] {
     await DictationTranscriber.supportedLocales.sorted { id($0) < id($1) }
@@ -32,6 +37,12 @@ public enum Languages {
       ? locale.localizedString(forIdentifier: locale.identifier)
       : code.flatMap { locale.localizedString(forLanguageCode: $0.identifier) }
     return (name ?? id(locale)).capitalizedFirst(locale)
+  }
+  // Written in the language of the interface.
+  public static func localName(_ locale: Locale) -> String {
+    let code = locale.language.languageCode?.identifier
+    let interface = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")
+    return code.flatMap(interface.localizedString(forLanguageCode:)) ?? id(locale)
   }
   // One or two letters for the lamp. Two regions of one language are told apart by region.
   public static func tag(_ locale: Locale, against other: Locale?) -> String {
@@ -63,10 +74,9 @@ public enum Languages {
     _ locale: Locale, keeping others: [Locale] = [], progress: @escaping (Double) -> Void
   ) async throws {
     let module = DictationTranscriber(locale: locale, preset: .progressiveLongDictation)
-    let detector = SpeechDetector()
     guard
       let request = try await AssetInventory.assetInstallationRequest(
-        supporting: [module, detector])
+        supporting: [module])
     else { return }
     // An app may hold only a few languages; make room by letting go of one not in use.
     let held = await AssetInventory.reservedLocales
@@ -86,6 +96,7 @@ public enum Languages {
     try await withTaskCancellationHandler {
       try await request.downloadAndInstall()
     } onCancel: {
+      watching.cancel()
       request.progress.cancel()
     }
     try Task.checkCancellation()

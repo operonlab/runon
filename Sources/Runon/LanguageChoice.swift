@@ -29,6 +29,7 @@ import RunonCore
         second = find("secondLanguage")
         if let other = second, same(other, primary) { second = nil }
         current = primary
+        fill()
       }
     }
     await loading?.value
@@ -131,7 +132,7 @@ import RunonCore
   private func setSecond(_ id: String?) {
     store.set(id, forKey: "secondLanguage")
     second = find("secondLanguage")
-    if second == nil { current = primary }
+    if !same(current, primary), second.map({ !same(current, $0) }) ?? true { current = primary }
     onSecond?(second)
   }
 }

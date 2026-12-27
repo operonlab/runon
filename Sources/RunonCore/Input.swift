@@ -6,6 +6,8 @@ public enum InputStatus: Sendable, Equatable {
 public enum InputEvent: Sendable, Equatable {
   case partial(String, segmentID: String)
   case final(String, segmentID: String)
+  // Speech goes on after a moment of silence.
+  case breath
   case status(InputStatus)
 }
 

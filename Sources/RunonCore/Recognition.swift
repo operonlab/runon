@@ -10,8 +10,10 @@ import Speech
   private let emit: (InputEvent) -> Void
   private(set) var segment = UUID().uuidString
   private var ending = false
+  private var started = false
   private(set) var pending = ""
   let language: Locale
+  private(set) var failure: Error?
   private(set) var changed = ContinuousClock.now
   var onError: ((Error) -> Void)?
   var onVoice: (() -> Void)?
@@ -34,8 +36,8 @@ import Speech
   ) async throws -> Recognition
   {
     func same(_ locale: Locale) -> Bool { Languages.id(locale) == Languages.id(language) }
-    let detector = SpeechDetector(
-      detectionOptions: .init(sensitivityLevel: .medium), reportResults: true)
+    // No SpeechDetector: it holds back audio until it is sure of speech, and that costs the
+    // beginning of sentences.
     let module: any SpeechModule
     if preferSpeech, let locale = await SpeechTranscriber.installedLocales.first(where: same) {
       module = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
@@ -44,7 +46,7 @@ import Speech
     } else {
       throw VoiceError(String(localized: "這個語言的辨識模型還沒下載"))
     }
-    let modules = [module, detector]
+    let modules = [module]
     guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules) else {
       throw VoiceError(String(localized: "無相容的辨識音訊格式"))
     }
@@ -66,9 +68,6 @@ import Speech
         }
       }
     }
-    run.read { [weak run] in
-      for try await result in detector.results where result.speechDetected { run?.onVoice?() }
-    }
     do { try await run.analyzer.start(inputSequence: run.stream.stream) } catch {
       await run.cancel()
       throw error
@@ -82,14 +81,18 @@ import Speech
           try await body()
           if self?.ending == false { throw VoiceError(String(localized: "辨識串流提前結束")) }
         } catch {
-          if self?.ending == false { self?.onError?(error) }
+          if self?.ending == false {
+            self?.failure = error
+            self?.onError?(error)
+          }
           throw error
         }
       })
   }
   private func receive(_ heard: String, final: Bool) {
     guard !Task.isCancelled else { return }
-    let text = (try? Languages.traditional(heard, in: language)) ?? heard
+    var text = (try? Languages.traditional(heard, in: language)) ?? heard
+    for mark in "，。、？！" { text = text.replacingOccurrences(of: " \(mark)", with: "\(mark)") }
     if !text.isEmpty { onVoice?() }
     if final { pending = "" } else if text != pending {
       pending = text
@@ -99,15 +102,42 @@ import Speech
     if final { segment = UUID().uuidString }
   }
   func feed(_ buffer: AVAudioPCMBuffer) throws {
+    // A recognizer that hears speech in its first second can lose the whole sentence, or most of
+    // it. Silence in front prevents that, and takes no time to pass.
+    if !started {
+      started = true
+      let format = buffer.format
+      if let quiet = AVAudioPCMBuffer(
+        pcmFormat: format, frameCapacity: AVAudioFrameCount(format.sampleRate * 2))
+      {
+        quiet.frameLength = quiet.frameCapacity
+        for part in UnsafeMutableAudioBufferListPointer(quiet.mutableAudioBufferList) {
+          if let data = part.mData { memset(data, 0, Int(part.mDataByteSize)) }
+        }
+        try pass(quiet)
+      }
+    }
+    try pass(buffer)
+  }
+  private func pass(_ buffer: AVAudioPCMBuffer) throws {
     for chunk in try converter.convert(buffer, at: nil) { stream.continuation.yield(chunk) }
   }
   func finish() async throws {
     ending = true
+    // It has no deadline of its own, and stopping or quitting waits for it.
+    var late = false
+    let deadline = Task { [analyzer] in
+      try await Task.sleep(for: .seconds(10))
+      late = true
+      await analyzer.cancelAndFinishNow()
+    }
+    defer { deadline.cancel() }
     do {
       for chunk in try converter.flush() { stream.continuation.yield(chunk) }
       stream.continuation.finish()
       try await analyzer.finalizeAndFinishThroughEndOfInput()
       for reader in readers { try await reader.value }
+      if late { throw VoiceError(String(localized: "辨識串流提前結束")) }
     } catch {
       await cancel()
       throw error

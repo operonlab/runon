@@ -220,7 +220,7 @@ public struct DictionaryEntry: Codable, Equatable, Sendable {
       suggestions = result.suggestions
       partials[id] = nil
       return segment
-    case .status(.stopped), .status(.failed), .status(.stalled): partials.removeAll()
+    case .status(.stopped), .status(.failed): partials.removeAll()
     default: break
     }
     return nil
