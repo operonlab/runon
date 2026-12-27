@@ -3,19 +3,28 @@ import Carbon.HIToolbox
 import RunonCore
 
 // ⌥Space belongs to the ChatGPT app. Override with
-// `defaults write com.operonlab.runon hotKey z` (one letter, always with ⌥).
-enum HotKey {
+// `defaults write com.operonlab.runon hotKey z` and `switchKey x` (one letter, always with ⌥).
+enum HotKey: UInt32 {
+  case toggle = 1
+  case flip = 2
   static let codes: [String: Int] = [
     "a": kVK_ANSI_A, "c": kVK_ANSI_C, "d": kVK_ANSI_D, "g": kVK_ANSI_G, "q": kVK_ANSI_Q,
     "r": kVK_ANSI_R, "s": kVK_ANSI_S, "v": kVK_ANSI_V, "w": kVK_ANSI_W, "x": kVK_ANSI_X,
     "z": kVK_ANSI_Z,
   ]
-  static let letter: String = {
-    let saved = UserDefaults.standard.string(forKey: "hotKey")?.lowercased() ?? "z"
-    return codes[saved] == nil ? "z" : saved
-  }()
-  static var code: UInt32 { UInt32(codes[letter]!) }
-  static var label: String { "⌥" + letter.uppercased() }
+  private static func saved(_ key: String, _ fallback: String) -> String {
+    let letter = UserDefaults.standard.string(forKey: key)?.lowercased() ?? fallback
+    return codes[letter] == nil ? fallback : letter
+  }
+  var letter: String {
+    let main = Self.saved("hotKey", "z")
+    if self == .toggle { return main }
+    let other = Self.saved("switchKey", "x")
+    // Both on one key: the start key wins and this one moves aside.
+    return other != main ? other : main == "x" ? "z" : "x"
+  }
+  var code: UInt32 { UInt32(Self.codes[letter]!) }
+  var label: String { "⌥" + letter.uppercased() }
 }
 
 @MainActor final class VoiceApp: NSObject, NSApplicationDelegate, NSTextViewDelegate {
@@ -33,7 +42,14 @@ enum HotKey {
   var live = StableText()
   var began = Date()
   lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-  var key: EventHotKeyRef?
+  var keys: [HotKey: EventHotKeyRef] = [:]
+  let choice = LanguageChoice()
+  let languageItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+  let flipItem = NSMenuItem(title: "", action: #selector(flip), keyEquivalent: "")
+  var mic: AppleSpeechSource?
+  var preparing = false
+  var fetching: (task: Task<Void, Never>, language: Locale)?
+  var flashing: Task<Void, Never>?
   var transcript: Transcript?
   var source: (any InputSource)?
   var log: EventLog?
@@ -48,19 +64,27 @@ enum HotKey {
     let menu = NSMenu()
     notice.isHidden = true
     menu.addItem(notice)
-    for (title, action) in [
-      ("打開視窗：字典、沒送出的字", #selector(show)), ("停止／繼續  \(HotKey.label)", #selector(toggle)),
-      ("開啟直接輸入的權限…", #selector(permission)), ("結束", #selector(quit)),
-    ] {
+    func add(_ title: String, _ action: Selector) {
       menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
     }
+    add(String(localized: "停止／繼續") + "  " + HotKey.toggle.label, #selector(toggle))
+    languageItem.submenu = choice.menu
+    menu.addItem(languageItem)
+    flipItem.target = self
+    flipItem.isHidden = true
+    menu.addItem(flipItem)
+    add(String(localized: "打開視窗：字典、沒送出的字"), #selector(show))
+    add(String(localized: "開啟直接輸入的權限…"), #selector(permission))
+    menu.addItem(.separator())
+    add(String(localized: "結束"), #selector(quit))
     item.menu = menu
     NSApp.mainMenu = editMenu()
     panel.onSent = { [weak self] in self?.panel.clearDraft() }
-    lamp("■ 停止")
+    lamp(stoppedLabel)
+    if misplaced() { return }
     if CommandLine.arguments.contains("--lamp-preview") {
       began = Date()
-      lamp("● 收音中")
+      lamp("● " + String(localized: "收音中"))
       Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
         Task { @MainActor in self.tick() }
       }
@@ -76,8 +100,8 @@ enum HotKey {
       transcript = saved
       panel.editor.string = saved.draft
       panel.editor.delegate = self
-      panel.showMessage("\(HotKey.label) 開始收音 · 已載入 \(saved.segments.count) 段定稿")
-    } catch { warn("無法開啟資料，已禁止收音。" + error.localizedDescription) }
+      panel.showMessage(String(localized: "按 \(HotKey.toggle.label) 開始收音"))
+    } catch { warn(String(localized: "無法開啟資料，已禁止收音。") + " " + error.localizedDescription) }
     let workspace = NSWorkspace.shared.notificationCenter
     workspace.addObserver(
       self, selector: #selector(switched), name: NSWorkspace.didActivateApplicationNotification,
@@ -95,43 +119,150 @@ enum HotKey {
     center.addObserver(
       self, selector: #selector(unlock), name: .init("com.apple.screenIsUnlocked"), object: nil,
       suspensionBehavior: .deliverImmediately)
-    registerKey()
-    Task { await recover() }
+    registerKeys()
+    choice.onSecond = { [weak self] in self?.secondChanged($0) }
+    Task {
+      await choice.load()
+      showLanguage()
+      await recover()
+    }
+  }
+  var stoppedLabel: String { "■ " + String(localized: "已停止") }
+  // Permissions stick to the place the app runs from. On the disk image, or in the hidden copy
+  // macOS runs a fresh download from, they would be lost the next time.
+  func misplaced() -> Bool {
+    let path = Bundle.main.bundlePath
+    guard path.contains("/AppTranslocation/") || path.hasPrefix("/Volumes/Runon") else {
+      return false
+    }
+    let alert = NSAlert()
+    alert.messageText = String(localized: "先把 Runon 拖進「應用程式」檔案夾")
+    alert.informativeText = String(localized: "再從那裡打開。從磁碟映像檔直接執行，給過的權限留不住。")
+    alert.addButton(withTitle: String(localized: "結束"))
+    NSApp.activate()
+    alert.runModal()
+    NSApp.terminate(nil)
+    return true
+  }
+
+  // MARK: Language
+
+  var active: Locale { mic?.language ?? choice.current }
+  func showLanguage() {
+    languageItem.title = String(localized: "聽寫語言：\(choice.name(choice.primary))")
+    let other = choice.other(than: active)
+    flipItem.isHidden = other == nil
+    if let other {
+      flipItem.title =
+        String(localized: "切換成 \(choice.name(other))") + "  " + HotKey.flip.label
+    }
+    register(.flip, on: other != nil)
+  }
+  func secondChanged(_ second: Locale?) {
+    showLanguage()
+    // Fetched right away, so that the shortcut never has to wait.
+    if let second, !choice.isInstalled(second) { fetch(second) }
+  }
+  @objc func flip() {
+    guard !locked, stopping == nil, let next = choice.other(than: active) else { return }
+    guard choice.isInstalled(next) else {
+      fetch(next)
+      return
+    }
+    choice.current = next
+    record("language", Languages.id(next))
+    if let mic {
+      mic.change(to: next)
+      if shown.hasPrefix("●") || shown.hasPrefix("○") { lamp(withTag(shown)) }
+    } else {
+      // Nothing is lit while stopped, so say briefly what the next start will listen for.
+      pill.show(choice.tag(next) + "　" + choice.name(next), color: .darkGray)
+      flashing?.cancel()
+      flashing = Task {
+        try? await Task.sleep(for: .milliseconds(1500))
+        if !Task.isCancelled && shown.hasPrefix("■") { pill.hide() }
+      }
+    }
+    showLanguage()
+  }
+  // Downloads a language once. The first start on a new Mac comes through here as well.
+  func fetch(_ language: Locale, then start: Bool = false) {
+    if let fetching {
+      if choice.same(fetching.language, language) && !start { return }
+      fetching.task.cancel()
+    }
+    let name = choice.name(language)
+    record("download", Languages.id(language))
+    let task = Task {
+      var failure: Error?
+      do {
+        try await Languages.download(
+          language, keeping: [choice.primary, choice.second].compactMap { $0 }
+        ) { [weak self] done in
+          guard let self, !Task.isCancelled, mic == nil else { return }
+          lamp("◌ " + String(localized: "下載\(name)") + " \(Int(done * 100))%")
+        }
+      } catch { failure = error }
+      // Cancelled: whoever did that has taken over the lamp.
+      if Task.isCancelled { return }
+      fetching = nil
+      await choice.refresh()
+      if failure == nil && !choice.isInstalled(language) {
+        failure = VoiceError(String(localized: "這個語言的辨識模型還沒下載"))
+      }
+      record(failure == nil ? "downloaded" : "downloadFailed", Languages.id(language))
+      if mic == nil { lamp(stoppedLabel) }
+      if let failure {
+        warn(String(localized: "\(name)下載失敗，沒有開始收音。") + " " + failure.localizedDescription)
+      } else if start {
+        begin()
+      }
+    }
+    fetching = (task, language)
+  }
+  func withTag(_ label: String) -> String {
+    let tag = choice.tag(active)
+    guard let symbol = label.first else { return label }
+    let words = label.dropFirst(2)
+    let bare = words.split(separator: "　", maxSplits: 1).last.map(String.init) ?? String(words)
+    return tag.isEmpty ? "\(symbol) \(bare)" : "\(symbol) \(tag)　\(bare)"
   }
   // Audio still on disk means the last run died before its text was done.
   func recover() async {
     do {
       for folder in try Leftover.folders() {
-        if let audio = try Leftover.join(folder) {
-          let file = AudioFileSource(url: audio, vocabulary: panel.dictionary?.vocabulary ?? [])
-          var text = ""
+        var text = ""
+        for (audio, language) in try Leftover.join(folder) {
+          let file = AudioFileSource(
+            url: audio, language: language.isEmpty ? choice.primary : Locale(identifier: language),
+            vocabulary: panel.dictionary?.vocabulary ?? [])
           let reading = Task { await file.start() }
           for await event in file.events {
             if case .final(let raw, _) = event { text += try transcript?.preview(raw) ?? raw }
             if case .status(.failed(let reason)) = event { throw VoiceError(reason) }
           }
           await reading.value
-          if !text.isEmpty {
-            panel.append(text)
-            try transcript?.edit(panel.editor.string)
-            record("recovered text", String(text.count))
-            warn("上次沒有正常結束，救回的字在視窗裡")
-          }
+        }
+        if !text.isEmpty {
+          panel.append(text)
+          try transcript?.edit(panel.editor.string)
+          record("recovered text", String(text.count))
+          warn(String(localized: "上次沒有正常結束，救回的字在視窗裡"))
         }
         try FileManager.default.removeItem(at: folder)
       }
     } catch {
       record("recoverFailed", error.localizedDescription)
-      warn("上次的錄音救不回來，檔案還留著：" + error.localizedDescription)
+      warn(String(localized: "上次的錄音救不回來，檔案還留著。") + " " + error.localizedDescription)
     }
   }
   // Without a main menu an agent app gets no standard editing shortcuts.
   func editMenu() -> NSMenu {
-    let edit = NSMenu(title: "編輯")
+    let edit = NSMenu(title: String(localized: "編輯"))
     for (title, action, key) in [
-      ("還原", Selector(("undo:")), "z"), ("重做", Selector(("redo:")), "Z"),
-      ("剪下", #selector(NSText.cut(_:)), "x"), ("拷貝", #selector(NSText.copy(_:)), "c"),
-      ("貼上", #selector(NSText.paste(_:)), "v"), ("全選", #selector(NSText.selectAll(_:)), "a"),
+      (String(localized: "還原"), Selector(("undo:")), "z"), (String(localized: "重做"), Selector(("redo:")), "Z"),
+      (String(localized: "剪下"), #selector(NSText.cut(_:)), "x"), (String(localized: "拷貝"), #selector(NSText.copy(_:)), "c"),
+      (String(localized: "貼上"), #selector(NSText.paste(_:)), "v"), (String(localized: "全選"), #selector(NSText.selectAll(_:)), "a"),
     ] {
       edit.addItem(withTitle: title, action: action, keyEquivalent: key)
     }
@@ -143,29 +274,53 @@ enum HotKey {
   }
   func textDidChange(_ notification: Notification) {
     do { try transcript?.edit(panel.editor.string) } catch {
-      warn("無法儲存草稿編輯 " + error.localizedDescription)
+      warn(String(localized: "無法儲存草稿") + " " + error.localizedDescription)
     }
   }
-  func registerKey() {
+  func registerKeys() {
     var type = EventTypeSpec(
       eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-    var result = InstallEventHandler(
+    let result = InstallEventHandler(
       GetApplicationEventTarget(),
-      { _, _, _ in
-        Task { @MainActor in (NSApp.delegate as? VoiceApp)?.toggle() }
+      { _, event, _ in
+        var pressed = EventHotKeyID()
+        GetEventParameter(
+          event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+          MemoryLayout<EventHotKeyID>.size, nil, &pressed)
+        let key = HotKey(rawValue: pressed.id)
+        Task { @MainActor in
+          let app = NSApp.delegate as? VoiceApp
+          switch key {
+          case .toggle: app?.toggle()
+          case .flip: app?.flip()
+          case nil: break
+          }
+        }
         return noErr
       }, 1, &type, nil, nil)
-    if result == noErr {
-      result = RegisterEventHotKey(
-        HotKey.code, UInt32(optionKey),
-        EventHotKeyID(signature: 0x564F_4943, id: 1), GetApplicationEventTarget(), 0, &key)
+    if result != noErr { keyFailed(.toggle, result) }
+    register(.toggle, on: true)
+  }
+  // The second key is taken only while there is a second language; otherwise it stays free.
+  func register(_ which: HotKey, on: Bool) {
+    if !on {
+      if let old = keys.removeValue(forKey: which) { UnregisterEventHotKey(old) }
+      return
     }
-    if result != noErr {
-      let reason =
-        result == -9878
-        ? "快捷鍵已被占用" : NSError(domain: NSOSStatusErrorDomain, code: Int(result)).localizedDescription
-      warn("\(HotKey.label) 註冊失敗（\(result)）\(reason)")
-    }
+    guard keys[which] == nil else { return }
+    var key: EventHotKeyRef?
+    let result = RegisterEventHotKey(
+      which.code, UInt32(optionKey), EventHotKeyID(signature: 0x5255_4E4F, id: which.rawValue),
+      GetApplicationEventTarget(), 0, &key)
+    keys[which] = key
+    if result != noErr { keyFailed(which, result) }
+  }
+  func keyFailed(_ which: HotKey, _ result: OSStatus) {
+    let reason =
+      result == -9878
+      ? String(localized: "已被其他 App 占用")
+      : NSError(domain: NSOSStatusErrorDomain, code: Int(result)).localizedDescription
+    warn(String(localized: "快捷鍵 \(which.label) 不能用：") + " " + reason)
   }
   // Never opens a window: the user is typing somewhere else. The menu bar carries it.
   func warn(_ message: String) {
@@ -204,7 +359,7 @@ enum HotKey {
     if CapturePolicy.isResting(voiceGap: lastVoice.duration(to: .now)) {
       if !shown.hasPrefix("○") {
         record("rest")
-        lamp("○ 待命，直接講就好")
+        lamp(withTag("○ " + String(localized: "待命，直接講就好")))
       }
       return
     }
@@ -215,10 +370,11 @@ enum HotKey {
     }
     let seconds = Int(Date().timeIntervalSince(began))
     let bad = shown.hasSuffix("!") ? " !" : ""
-    lamp(String(format: "● 收音中 %d:%02d", seconds / 60, seconds % 60) + bad)
+    let clock = String(format: " %d:%02d", seconds / 60, seconds % 60)
+    lamp(withTag("● " + String(localized: "收音中") + clock + bad))
   }
   func record(_ kind: String, _ value: String = "-") {
-    do { try log?.write(kind, value) } catch { warn("事件記錄失敗 " + error.localizedDescription) }
+    do { try log?.write(kind, value) } catch { warn(String(localized: "事件記錄失敗") + " " + error.localizedDescription) }
   }
   @objc func switched(_ notification: Notification) {
     guard hasAudio, stopping == nil else { return }
@@ -227,7 +383,7 @@ enum HotKey {
   }
   @objc func lock(_ notification: Notification) {
     locked = true
-    stop("鎖屏")
+    stop("locked")
   }
   @objc func unlock(_ notification: Notification) { locked = false }
   @objc func show() { panel.orderFrontRegardless() }
@@ -236,18 +392,35 @@ enum HotKey {
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     guard source != nil else { return .terminateNow }
     quitting = true
-    stop("結束程式")
+    stop("quit")
     return .terminateLater
   }
   @objc func toggle() {
-    guard !locked, stopping == nil, let transcript else { return }
+    guard !locked, stopping == nil, !preparing, transcript != nil else { return }
     if source != nil {
-      stop("手動")
+      stop("manual")
       return
     }
-    let mic = AppleSpeechSource()
+    if let fetching {
+      fetching.task.cancel()
+      self.fetching = nil
+      record("downloadStopped", Languages.id(fetching.language))
+      lamp(stoppedLabel)
+      return
+    }
+    preparing = true
+    Task {
+      await choice.load()
+      preparing = false
+      if choice.isInstalled(choice.current) { begin() } else { fetch(choice.current, then: true) }
+    }
+  }
+  func begin() {
+    guard !locked, stopping == nil, source == nil, let transcript else { return }
+    let mic = AppleSpeechSource(
+      choice.current, vocabulary: { [weak self] in self?.panel.dictionary?.vocabulary ?? [] })
+    self.mic = mic
     mic.onVoice = { [weak self] in self?.lastVoice = .now }
-    mic.vocabulary = { [weak self] in self?.panel.dictionary?.vocabulary ?? [] }
     mic.undelivered = { [weak self, weak transcript] in
       guard let self, let transcript else { return true }
       return !outbox.isEmpty || transcript.partials.values.contains { !$0.isEmpty }
@@ -256,9 +429,9 @@ enum HotKey {
     lastVoice = .now
     live = StableText()
     record("prepare")
-    lamp("◌ 準備")
-    panel.toggle.title = "停止"
-    panel.showMessage("準備中，請等選單列顯示收音")
+    lamp("◌ " + String(localized: "準備"))
+    panel.toggle.title = String(localized: "停止")
+    panel.showMessage(String(localized: "準備中，請等選單列顯示收音"))
     notice.isHidden = true
     if !CursorTarget.trusted(prompt: false) && !guided {
       guided = true
@@ -272,7 +445,7 @@ enum HotKey {
         let ready = live.take(at: .now)
         if !ready.isEmpty { deliver(ready) }
         if CapturePolicy.shouldStop(voiceGap: lastVoice.duration(to: .now)) {
-          stop("待命三十分鐘")
+          stop("idle")
           return
         }
       }
@@ -293,8 +466,8 @@ enum HotKey {
           panel.preview.stringValue = transcript.partials.values.joined()
         } catch {
           if case .final(let raw, _) = event { panel.append(raw) }
-          stop("資料寫入失敗")
-          warn("定稿儲存失敗，請複製備份。" + error.localizedDescription)
+          stop("write-failed")
+          warn(String(localized: "文字存檔失敗，請複製備份。") + " " + error.localizedDescription)
         }
         if case .status(let status) = event {
           switch status {
@@ -307,30 +480,34 @@ enum HotKey {
               lastVoice = .now
             }
             record(status == .listening ? "listening" : "recovered")
-            lamp("● 收音中")
-            panel.showMessage("收音中 · 下方顯示即時辨識，定稿可直接編輯")
+            lamp(withTag("● " + String(localized: "收音中")))
+            panel.showMessage(String(localized: "收音中。下方是即時辨識，上方的字可以直接改"))
           case .stalled:
             record("stalled")
-            lamp("⚠ 中斷")
-            panel.showMessage("收音或辨識中斷，正在重試")
+            deliver(live.abandon())
+            lamp("⚠ " + String(localized: "中斷"))
+            panel.showMessage(String(localized: "收音或辨識中斷，正在重試"))
           case .failed(let reason):
             record("failed")
             warn(reason)
-            stopping = "失敗"
+            stopping = "failed"
           case .stopped: record("stopped")
           }
         }
       }
       hasAudio = false
       await outbox.drain()
-      record("stop", stopping ?? "串流結束")
+      record("stop", stopping ?? "ended")
       idle?.cancel()
       NSSound(named: "Pop")?.play()
       source = nil
+      self.mic = nil
       stopping = nil
-      lamp("■ 停止")
+      await choice.refresh()
+      showLanguage()
+      lamp(stoppedLabel)
       if !notice.isHidden { mark() }
-      panel.toggle.title = "繼續"
+      panel.toggle.title = String(localized: "繼續")
       panel.toggle.isEnabled = true
       if quitting { NSApp.reply(toApplicationShouldTerminate: true) }
     }
@@ -350,15 +527,15 @@ enum HotKey {
     panel.append(text)
     do { try transcript?.edit(panel.editor.string) } catch { record("draftFailed") }
     record("undelivered", error.localizedDescription)
-    warn("有字沒送出去，在視窗裡：" + error.localizedDescription)
+    warn(String(localized: "有字沒送出去，在視窗裡。") + " " + error.localizedDescription)
   }
   func stop(_ reason: String) {
     guard let source, stopping == nil else { return }
     stopping = reason
     record("stopRequested", reason)
     panel.toggle.isEnabled = false
-    panel.showMessage("已停止 · " + reason)
-    lamp("■ 停止")
+    panel.showMessage(String(localized: "已停止"))
+    lamp(stoppedLabel)
     Task { await source.stop() }
   }
 }

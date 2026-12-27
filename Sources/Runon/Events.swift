@@ -28,7 +28,7 @@ struct EventLog {
       guard let start else { return }
       let date = Date(timeIntervalSince1970: start).ISO8601Format()
       print(
-        "\(date)  \(Int(max(0,(requested ?? end)-start))) 秒  前景 App 切換 \(switches) 次  中斷 \(gaps) 次  停止原因 \(reason)"
+        "\(date)  \(Int(max(0,(requested ?? end)-start)))s  app switches \(switches)  outages \(gaps)  stopped: \(reason)"
       )
     }
     for line in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") {
@@ -36,7 +36,7 @@ struct EventLog {
       guard columns.count == 3, let time = Double(columns[0]) else { continue }
       switch columns[1] {
       case "start":
-        printSession(last, "缺少結束紀錄（時長為下限）")
+        printSession(last, "no end recorded (at least this long)")
         requested = nil
         start = time
         switches = 0
@@ -51,6 +51,6 @@ struct EventLog {
       }
       last = time
     }
-    printSession(last, "尚未結束或異常退出（時長為下限）")
+    printSession(last, "still running or crashed (at least this long)")
   }
 }

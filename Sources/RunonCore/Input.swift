@@ -31,8 +31,12 @@ public enum InputEvent: Sendable, Equatable {
 // Audio delivery and speech activity have independent deadlines.
 public enum CapturePolicy {
   public static func needsRebuild(bufferGap: Duration) -> Bool { bufferGap >= .seconds(5) }
-  public static func shouldSettle(pending: String, quiet: Duration) -> Bool {
-    !pending.isEmpty && quiet >= .milliseconds(1200)
+  // Long dictation keeps its text open, and with it the choice of punctuation, until it is told to
+  // close. Closing costs the context, so a pause for thought must not do it; a very long stretch
+  // closes at the next breath.
+  public static func shouldSettle(pending: Int, silence: Duration, unchanged: Duration) -> Bool {
+    pending > 0 && unchanged >= .milliseconds(1200)
+      && silence >= (pending > 400 ? .milliseconds(1200) : .seconds(4))
   }
   public static func isResting(voiceGap: Duration) -> Bool { voiceGap >= .seconds(30) }
   public static func shouldStop(voiceGap: Duration) -> Bool { voiceGap >= .seconds(1800) }

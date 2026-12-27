@@ -7,25 +7,34 @@ import AppKit
   public var onVoice: (() -> Void)?
   // Whether recent speech still has to become delivered text; decides what audio is kept.
   public var undelivered: () -> Bool = { false }
-  // Read each time a recognizer opens, so new words count from the next start.
-  public var vocabulary: () -> [String] = { [] }
   private var engine: AVAudioEngine?
   private var input: AsyncStream<AVReadOnlyAudioPCMBuffer>.Continuation?
   private var writer: Task<Void, Never>?
   private var watchdog: Task<Void, Never>?
   private var config: NSObjectProtocol?
   private var wake: NSObjectProtocol?
-  private var run: Recognition?
-  private var opening = false
+  private let relay: Relay
   private var started = false
   private var active = false
   private var stalled = false
   private var ready = false
   private var last = ContinuousClock.now
-  private var retry = ContinuousClock.now
-  private var attempts = 0
   private let folder = voiceHome.appending(path: "Audio/" + UUID().uuidString)
-  public init() {}
+  public init(_ language: Locale, vocabulary: @escaping () -> [String] = { [] }) {
+    relay = Relay(language, vocabulary: vocabulary) { [channel] in channel.continuation.yield($0) }
+    relay.onVoice = { [weak self] in self?.onVoice?() }
+    relay.onReady = { [weak self] in
+      guard let self, active, engine == nil else { return }
+      rebuild()
+    }
+    relay.onTrouble = { [weak self] _ in self?.markStalled() }
+    relay.onGivingUp = { [weak self] error in
+      Task { await self?.end(error.localizedDescription) }
+    }
+  }
+  // What is said from now on is in this language. Recording goes on.
+  public func change(to language: Locale) { relay.change(to: language) }
+  public var language: Locale { relay.language }
   private func status(_ value: InputStatus) { channel.continuation.yield(.status(value)) }
 
   public func start() async {
@@ -35,7 +44,7 @@ import AppKit
     let allowed = await AVCaptureDevice.requestAccess(for: .audio)
     guard active else { return }
     guard allowed else {
-      await end("未取得麥克風權限")
+      await end(String(localized: "未取得麥克風權限"))
       return
     }
     let blocks = AsyncStream<AVReadOnlyAudioPCMBuffer>.makeStream()
@@ -44,12 +53,12 @@ import AppKit
       let archive = Archive(folder)
       do {
         for await block in blocks.stream {
-          let needed = await self?.accept(block) ?? true
-          try archive.append(block, needed: needed)
+          let (needed, language) = await self?.accept(block) ?? (true, "")
+          try archive.append(block, needed: needed, language: language)
         }
         archive.close()
       } catch {
-        let message = "錄音存檔失敗 " + error.localizedDescription
+        let message = String(localized: "錄音存檔失敗") + " " + error.localizedDescription
         Task { @MainActor [weak self] in await self?.end(message) }
       }
     }
@@ -63,59 +72,22 @@ import AppKit
       while !Task.isCancelled {
         try? await Task.sleep(for: .milliseconds(250))
         guard let self, self.active else { return }
-        if (engine != nil || run != nil)
-          && CapturePolicy.needsRebuild(bufferGap: last.duration(to: .now))
+        if engine != nil || relay.isOpen,
+          CapturePolicy.needsRebuild(bufferGap: last.duration(to: .now))
         {
           rebuild()
         }
-        if run == nil && !opening && ContinuousClock.now >= retry { openAnalyzer() }
       }
     }
     // Prepare before enabling capture so the beginning is transcribed.
-    openAnalyzer()
+    relay.prepare()
   }
 
-  private func openAnalyzer() {
-    opening = true
-    Task { [self] in
-      defer { opening = false }
-      do {
-        let candidate = try await Recognition.open(
-          preferSpeech: attempts > 0, vocabulary: vocabulary()
-        ) { [weak self] event in
-          self?.channel.continuation.yield(event)
-        }
-        guard active else {
-          await candidate.cancel()
-          return
-        }
-        candidate.onVoice = { [weak self] in self?.onVoice?() }
-        candidate.onError = { [weak self, weak candidate] error in
-          guard let self, let candidate, run === candidate else { return }
-          restartRecognition(error)
-        }
-        run = candidate
-        if engine == nil { rebuild() }
-      } catch { restartRecognition(error) }
-    }
-  }
   private func markStalled() {
     if !stalled {
       stalled = true
       status(.stalled)
     }
-  }
-  private func restartRecognition(_ error: Error) {
-    guard active else { return }
-    let old = run
-    run = nil
-    Task { await old?.cancel() }
-    markStalled()
-    attempts += 1
-    if attempts >= 3 && engine == nil {
-      Task { await end(error.localizedDescription) }
-    }
-    retry = .now.advanced(by: .seconds(min(attempts, 5)))
   }
   private func removeEngine() {
     if let config {
@@ -135,7 +107,7 @@ import AppKit
     let node = next.inputNode
     let format = node.outputFormat(forBus: 0)
     do {
-      guard format.channelCount > 0 && format.sampleRate > 0 else { throw VoiceError("無可用的麥克風") }
+      guard format.channelCount > 0 && format.sampleRate > 0 else { throw VoiceError(String(localized: "無可用的麥克風")) }
       try node.installAudioTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, _ in
         input.yield(buffer)
       }
@@ -155,20 +127,15 @@ import AppKit
       markStalled()
     }
   }
-  private func accept(_ block: AVReadOnlyAudioPCMBuffer) -> Bool {
+  private func accept(_ block: AVReadOnlyAudioPCMBuffer) -> (needed: Bool, language: String) {
     last = .now
-    // No recognizer right now: this audio is the only copy.
-    guard let run else { return true }
-    do {
-      try run.feed(AVAudioPCMBuffer(copying: block))
-      if active && (!ready || stalled) {
-        status(stalled ? .recovered : .listening)
-        ready = true
-        stalled = false
-        attempts = 0
-      }
-    } catch { restartRecognition(error) }
-    return undelivered()
+    relay.feed(AVAudioPCMBuffer(copying: block))
+    if active && (!ready || stalled) && !relay.isRecovering {
+      status(stalled ? .recovered : .listening)
+      ready = true
+      stalled = false
+    }
+    return (relay.isWaiting || undelivered(), Languages.id(relay.language))
   }
   public func stop() async {
     if !started {
@@ -191,12 +158,14 @@ import AppKit
     input?.finish()
     await writer?.value
     var reason = failure
-    do { try await run?.finish() } catch { reason = reason ?? error.localizedDescription }
-    run = nil
+    do { try await relay.finish() } catch {
+      reason = reason ?? error.localizedDescription
+      await relay.cancel()
+    }
     // Only now does the last sentence exist as text. A failure keeps the audio for recovery.
     if reason == nil && FileManager.default.fileExists(atPath: folder.path) {
       do { try FileManager.default.removeItem(at: folder) } catch {
-        reason = "錄音刪不掉 " + error.localizedDescription
+        reason = String(localized: "錄音刪不掉") + " " + error.localizedDescription
       }
     }
     status(reason.map(InputStatus.failed) ?? .stopped)

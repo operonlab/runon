@@ -16,8 +16,8 @@ import RunonCore
     // A newline could submit a prompt or run a shell command.
     let text = raw.split(whereSeparator: \.isNewline).joined(separator: " ")
     guard !text.isEmpty else { return }
-    guard Self.trusted(prompt: false) else { throw VoiceError("還沒開啟「輔助使用」權限") }
-    guard !IsSecureEventInputEnabled() else { throw VoiceError("目前是密碼欄或安全輸入") }
+    guard Self.trusted(prompt: false) else { throw VoiceError(String(localized: "還沒開啟「輔助使用」權限")) }
+    guard !IsSecureEventInputEnabled() else { throw VoiceError(String(localized: "目前是密碼欄或安全輸入")) }
     let held: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
     guard CGEventSource.flagsState(.hidSystemState).isDisjoint(with: held),
       let source = CGEventSource(stateID: .privateState),
@@ -27,7 +27,7 @@ import RunonCore
         keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false),
       let release = CGEvent(
         keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Command), keyDown: false)
-    else { throw VoiceError("還按著 ⌘、⌥、⌃ 或 ⇧") }
+    else { throw VoiceError(String(localized: "還按著 ⌘、⌥、⌃ 或 ⇧")) }
     let board = NSPasteboard.general
     restoring?.cancel()
     // Keep the user's clipboard once per burst, not our own previous chunk.
@@ -45,7 +45,7 @@ import RunonCore
     // Tells clipboard managers not to keep it.
     item.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
     board.clearContents()
-    guard board.writeObjects([item]) else { throw VoiceError("寫入剪貼簿失敗") }
+    guard board.writeObjects([item]) else { throw VoiceError(String(localized: "寫入剪貼簿失敗")) }
     mine = board.changeCount
     down.flags = .maskCommand
     up.flags = .maskCommand
