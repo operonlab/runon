@@ -4,12 +4,29 @@ import AppKit
   func send(_ text: String) throws
 }
 
+// Whether text may be pasted where the keyboard focus is.
+public enum TypingPlace {
+  // Pasting text here does something else or nothing. Tables and cells are missing on purpose:
+  // spreadsheets take text there. So are windows, groups and web pages: terminals and many other apps
+  // say no more than that about a place that does take text.
+  private static let others: Set<String> = [
+    "AXList", "AXOutline", "AXBrowser", "AXButton", "AXLink", "AXImage", "AXCheckBox",
+    "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXSlider",
+  ]
+  public static func accepts(role: String?, editable: Bool, app: String?) -> Bool {
+    if editable || ["AXTextField", "AXTextArea", "AXComboBox"].contains(role) { return true }
+    // The Finder turns pasted text into a file.
+    if app == "com.apple.finder" { return false }
+    return role.map { !others.contains($0) } ?? true
+  }
+}
+
 public struct ClipboardTarget: OutputTarget {
   public init() {}
   public func send(_ text: String) throws {
     NSPasteboard.general.clearContents()
     guard NSPasteboard.general.setString(text, forType: .string) else {
-      throw VoiceError("寫入剪貼簿失敗")
+      throw VoiceError(String(localized: "寫入剪貼簿失敗"))
     }
   }
 }
@@ -20,16 +37,21 @@ public struct TmuxPaneTarget: OutputTarget {
   private let executable: URL
   var socketDirectory: String?
 
-  public init(pane: String, socket: String? = nil, path: String? = nil) throws {
-    let paths =
-      (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":")
+  private static var places: [String] {
+    (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":")
       .filter { $0.hasPrefix("/") }.map { String($0) + "/tmux" } + [
         "/opt/homebrew/bin/tmux", "/usr/local/bin/tmux",
       ]
-    guard
-      let binary = (path.map { [$0] } ?? paths).first(where: FileManager.default.isExecutableFile)
+  }
+  private static func find(_ places: [String]) -> String? {
+    places.first(where: FileManager.default.isExecutableFile)
+  }
+  public static var isAvailable: Bool { find(places) != nil }
+
+  public init(pane: String, socket: String? = nil, path: String? = nil) throws {
+    guard let binary = Self.find(path.map { [$0] } ?? Self.places)
     else {
-      throw VoiceError("找不到 tmux，請確認執行檔路徑")
+      throw VoiceError(String(localized: "找不到 tmux，請確認執行檔路徑"))
     }
     executable = URL(filePath: binary)
     self.pane = pane
@@ -71,18 +93,18 @@ public struct TmuxPaneTarget: OutputTarget {
     .split(separator: "\n").map(String.init)
   }
   public func send(_ text: String) throws {
-    guard pane.wholeMatch(of: /%[0-9]+/) != nil else { throw VoiceError("請選擇 pane") }
+    guard pane.wholeMatch(of: /%[0-9]+/) != nil else { throw VoiceError(String(localized: "請選擇 pane")) }
     var body = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(
       of: "\r", with: "\n")
     while body.last?.isNewline == true { body.removeLast() }
     guard !body.isEmpty,
       !body.unicodeScalars.contains(where: { $0.value < 32 && $0 != "\n" && $0 != "\t" })
     else {
-      throw VoiceError("文字為空或含控制字元")
+      throw VoiceError(String(localized: "文字為空或含控制字元"))
     }
     if body.contains("\n") || body.contains("\t") {
       let flag = try run(["display-message", "-p", "-t", pane, "#{bracket_paste_flag}"])
-      guard flag == "1\n" else { throw VoiceError("目標未開啟 bracketed paste，已取消多行貼上") }
+      guard flag == "1\n" else { throw VoiceError(String(localized: "目標未開啟 bracketed paste，已取消多行貼上")) }
     }
     let name = "voice-" + UUID().uuidString
     _ = try run(["load-buffer", "-b", name, "-"], input: Data(body.utf8))

@@ -48,12 +48,12 @@ public struct DictionaryEntry: Codable, Equatable, Sendable {
     guard Set(rows.map(\.variant)).count == rows.count,
       rows.allSatisfy({ !$0.variant.isEmpty && !$0.canonical.isEmpty && $0.useCount >= 0 })
     else {
-      throw VoiceError("字典有重複、空白詞條或無效計數")
+      throw VoiceError(String(localized: "字典有重複、空白詞條或無效計數"))
     }
   }
   private func save(_ rows: [DictionaryEntry]) throws {
     try Self.validate(rows)
-    guard try Self.read(url) == snapshot else { throw VoiceError("字典已被外部修改，請重新載入") }
+    guard try Self.read(url) == snapshot else { throw VoiceError(String(localized: "字典已被外部修改，請重新載入")) }
     let bytes = try JSONEncoder().encode(rows)
     try ensureParent(url)
     try bytes.write(to: url, options: .atomic)
@@ -70,13 +70,13 @@ public struct DictionaryEntry: Codable, Equatable, Sendable {
     } else if original == nil {
       rows.append(entry)
     } else {
-      throw VoiceError("找不到原詞")
+      throw VoiceError(String(localized: "找不到原詞"))
     }
     try save(rows)
   }
   public func setEnabled(_ enabled: Bool, for variant: String) throws {
     guard var row = entries.first(where: { $0.variant == variant }) else {
-      throw VoiceError("找不到詞條")
+      throw VoiceError(String(localized: "找不到詞條"))
     }
     row.enabled = enabled
     try upsert(row)
@@ -97,11 +97,12 @@ public struct DictionaryEntry: Codable, Equatable, Sendable {
     reload()
     return Array(Set(entries.filter(\.enabled).map(\.canonical))).sorted()
   }
-  // Latin words match in any case, but only as whole words.
+  // Words of spaced scripts match in any case, but only as whole words.
   private static func match(_ variant: String, _ rest: Substring, after last: Character?) -> Bool {
     let head = rest.prefix(variant.count)
     guard head.count == variant.count, head.lowercased() == variant.lowercased() else { return false }
-    func latin(_ c: Character?) -> Bool { c.map { $0.isASCII && ($0.isLetter || $0.isNumber) } ?? false }
+    // Korean puts its particles right after the word, so there a word may be followed by a letter.
+    func latin(_ c: Character?) -> Bool { c.map { $0.isSpaced && !$0.isHangul } ?? false }
     if latin(variant.first) && latin(last) { return false }
     return !(latin(variant.last) && latin(rest.dropFirst(variant.count).first))
   }
@@ -125,7 +126,7 @@ public struct DictionaryEntry: Codable, Equatable, Sendable {
         output += rows[i].canonical
         last = rows[i].variant.last
         rest.removeFirst(rows[i].variant.count)
-        guard rows[i].useCount < Int.max else { throw VoiceError("字典計數溢位") }
+        guard rows[i].useCount < Int.max else { throw VoiceError(String(localized: "字典計數溢位")) }
         rows[i].useCount += 1
       } else {
         let next = rest.removeFirst()
@@ -142,17 +143,11 @@ public struct DictionaryEntry: Codable, Equatable, Sendable {
   private let dictionary: UserDictionary
   public init(_ dictionary: UserDictionary) { self.dictionary = dictionary }
   public func process(_ text: String) throws -> (text: String, suggestions: [DictionaryEntry]) {
-    guard let converted = text.applyingTransform(.init("Hans-Hant"), reverse: false) else {
-      throw VoiceError("Hans-Hant 轉換失敗")
-    }
-    return try dictionary.apply(converted)
+    try dictionary.apply(text)
   }
   // Same text as process(), without counting a use on every live update.
   public func preview(_ text: String) throws -> String {
-    guard let converted = text.applyingTransform(.init("Hans-Hant"), reverse: false) else {
-      throw VoiceError("Hans-Hant 轉換失敗")
-    }
-    return try dictionary.apply(converted, counting: false).0
+    try dictionary.apply(text, counting: false).0
   }
 }
 
@@ -195,7 +190,7 @@ public struct DictionaryEntry: Codable, Equatable, Sendable {
       var offset = 0
       if let id = saved.through {
         guard let i = segments.lastIndex(where: { $0.id == id }) else {
-          throw VoiceError("草稿與 journal 不一致")
+          throw VoiceError(String(localized: "草稿與 journal 不一致"))
         }
         offset = i + 1
       }
@@ -225,7 +220,7 @@ public struct DictionaryEntry: Codable, Equatable, Sendable {
       suggestions = result.suggestions
       partials[id] = nil
       return segment
-    case .status(.stopped), .status(.failed), .status(.stalled): partials.removeAll()
+    case .status(.stopped), .status(.failed): partials.removeAll()
     default: break
     }
     return nil

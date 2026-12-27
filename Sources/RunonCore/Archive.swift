@@ -9,14 +9,16 @@ final class Archive {
   private var file: AVAudioFile?
   private var closed: [URL] = []
   private var number = 0
+  private var language = ""
   init(_ folder: URL) { self.folder = folder }
 
   // needed: some speech in the window has not been delivered as text yet.
-  func append(_ block: AVReadOnlyAudioPCMBuffer, needed: Bool) throws {
-    if file?.processingFormat != block.format {
+  func append(_ block: AVReadOnlyAudioPCMBuffer, needed: Bool, language: String) throws {
+    if file?.processingFormat != block.format || language != self.language {
       retire()
       number += 1
-      let url = folder.appending(path: String(format: "%08d.caf", number))
+      self.language = language
+      let url = folder.appending(path: String(format: "%08d_%@.caf", number, language))
       try ensureParent(url)
       file = try AVAudioFile(
         forWriting: url, settings: block.format.settings,
@@ -52,30 +54,37 @@ public enum Leftover {
       return (dates?[0] ?? .distantPast) < (dates?[1] ?? .distantPast)
     }
   }
-  // One file out of the pieces, so that words cut at a piece boundary stay whole.
-  public static func join(_ folder: URL) throws -> URL? {
+  // One file for each stretch in one language, so that words cut at a piece boundary stay whole.
+  public static func join(_ folder: URL) throws -> [(audio: URL, language: String)] {
     let pieces = try FileManager.default.contentsOfDirectory(
       at: folder, includingPropertiesForKeys: nil
-    ).filter { $0.pathExtension == "caf" && $0.lastPathComponent != "joined.caf" }
+    ).filter { $0.pathExtension == "caf" && !$0.lastPathComponent.hasPrefix("joined") }
     .sorted { $0.lastPathComponent < $1.lastPathComponent }
-    let target = folder.appending(path: "joined.caf")
+    var joined: [(audio: URL, language: String)] = []
     var out: AVAudioFile?
     for piece in pieces {
       // The last piece of a crash may be unreadable; the others still count.
-      guard let file = try? AVAudioFile(forReading: piece), file.length > 0,
-        let block = AVAudioPCMBuffer(
-          pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
-        (try? file.read(into: block)) != nil
-      else { continue }
-      if out == nil {
+      guard let file = try? AVAudioFile(forReading: piece), file.length > 0 else { continue }
+      let format = file.processingFormat
+      let language = String(
+        piece.deletingPathExtension().lastPathComponent.split(separator: "_").dropFirst().first ?? "")
+      if out?.processingFormat != format || joined.last?.language != language {
+        out?.close()
+        let target = folder.appending(path: "joined\(joined.count).caf")
+        joined.append((target, language))
         out = try AVAudioFile(
-          forWriting: target, settings: block.format.settings,
-          commonFormat: block.format.commonFormat, interleaved: block.format.isInterleaved)
+          forWriting: target, settings: format.settings, commonFormat: format.commonFormat,
+          interleaved: format.isInterleaved)
       }
-      if out?.processingFormat == block.format { try out?.write(from: block) }
+      // One read may stop short of the end.
+      while file.framePosition < file.length,
+        let block = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16384),
+        (try? file.read(into: block)) != nil, block.frameLength > 0
+      {
+        try out?.write(from: block)
+      }
     }
-    guard let out else { return nil }
-    out.close()
-    return target
+    out?.close()
+    return joined
   }
 }

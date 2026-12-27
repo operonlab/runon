@@ -8,7 +8,7 @@ import AppKit
     imageScaling = .scaleProportionallyUpOrDown
     // NSImageView would otherwise take the drop itself.
     unregisterDraggedTypes()
-    setAccessibilityLabel("Runon，拖到輔助使用清單")
+    setAccessibilityLabel(String(localized: "Runon，拖到輔助使用清單"))
   }
   required init?(coder: NSCoder) { nil }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -31,17 +31,17 @@ import AppKit
     super.init(
       contentRect: NSRect(x: 0, y: 0, width: 400, height: 250),
       styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: false)
-    title = "最後一步"
+    title = String(localized: "最後一步")
     level = .floating
     hidesOnDeactivate = false
     isReleasedWhenClosed = false
     collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-    let head = NSTextField(labelWithString: "把這個圖示拖進「輔助使用」清單")
+    let head = NSTextField(labelWithString: String(localized: "把這個圖示拖進「輔助使用」清單"))
     head.font = .boldSystemFont(ofSize: 17)
     let icon = AppIconView(frame: .zero)
     icon.widthAnchor.constraint(equalToConstant: 96).isActive = true
     icon.heightAnchor.constraint(equalToConstant: 96).isActive = true
-    let open = NSButton(title: "重新打開設定", target: self, action: #selector(openSettings))
+    let open = NSButton(title: String(localized: "重新打開設定"), target: self, action: #selector(openSettings))
     status.textColor = .secondaryLabelColor
     let stack = NSStackView(views: [head, icon, status, open])
     stack.orientation = .vertical
@@ -60,7 +60,7 @@ import AppKit
     if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
   }
   func begin() {
-    status.stringValue = "已經在清單裡的話，把開關打開就好"
+    status.stringValue = String(localized: "已經在清單裡的話，把開關打開就好")
     openSettings()
     if let area = NSScreen.main?.visibleFrame {
       setFrameOrigin(NSPoint(x: area.maxX - frame.width - 24, y: area.midY - frame.height / 2))
@@ -72,7 +72,7 @@ import AppKit
         try? await Task.sleep(for: .milliseconds(700))
         guard let self, isVisible else { return }
         if CursorTarget.trusted(prompt: false) {
-          status.stringValue = "好了，接下來講的字會直接打進游標"
+          status.stringValue = String(localized: "好了，接下來講的字會直接打進游標")
           try? await Task.sleep(for: .seconds(2))
           orderOut(nil)
           return

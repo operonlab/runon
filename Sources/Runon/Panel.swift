@@ -7,7 +7,7 @@ final class DraftPanel: NSPanel {
   let preview = NSTextField(wrappingLabelWithString: "")
   let message = NSTextField(labelWithString: "")
   let suggestions = NSTextField(labelWithString: "")
-  let toggle = NSButton(title: "繼續", target: nil, action: nil)
+  let toggle = NSButton(title: String(localized: "繼續"), target: nil, action: nil)
   private let panes = NSPopUpButton()
   private let original = NSTextField()
   private let replacement = NSTextField()
@@ -20,7 +20,7 @@ final class DraftPanel: NSPanel {
       contentRect: NSRect(x: 0, y: 0, width: 610, height: 410),
       styleMask: [.titled, .closable, .nonactivatingPanel, .resizable], backing: .buffered,
       defer: false)
-    title = "語音草稿"
+    title = String(localized: "語音草稿")
     level = .floating
     hidesOnDeactivate = false
     isReleasedWhenClosed = false
@@ -45,18 +45,25 @@ final class DraftPanel: NSPanel {
       label.lineBreakMode = .byTruncatingTail
       label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
-    original.placeholderString = "原字（繁體）"
-    replacement.placeholderString = "改成"
-    mode.addItems(withTitles: ["只提示", "直接換"])
-    panes.addItem(withTitle: "請更新 pane")
+    original.placeholderString = String(localized: "原字")
+    replacement.placeholderString = String(localized: "改成")
+    mode.addItems(withTitles: [String(localized: "只提示"), String(localized: "直接換")])
+    panes.addItem(withTitle: String(localized: "請更新 pane"))
     panes.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    let commands = NSStackView(views: [
-      toggle, button("清空", #selector(clear)), button("複製", #selector(copyDraft)),
-      button("更新 pane", #selector(refresh)), panes, button("送到 tmux", #selector(send)),
-    ])
+    var buttons = [
+      toggle, button(String(localized: "清空"), #selector(clear)),
+      button(String(localized: "複製"), #selector(copyDraft)),
+    ]
+    if TmuxPaneTarget.isAvailable {
+      buttons += [
+        button(String(localized: "更新 pane"), #selector(refresh)), panes,
+        button(String(localized: "送到 tmux"), #selector(send)),
+      ]
+    }
+    let commands = NSStackView(views: buttons)
     let form = NSStackView(views: [
-      button("選取詞 →", #selector(fillDictionaryForm)), original, replacement, mode,
-      button("儲存詞條", #selector(save)),
+      button(String(localized: "選取詞 →"), #selector(fillDictionaryForm)), original, replacement, mode,
+      button(String(localized: "儲存詞條"), #selector(save)),
     ])
     original.widthAnchor.constraint(equalTo: replacement.widthAnchor).isActive = true
     let stack = NSStackView(views: [message, scroll, preview, suggestions, commands, form])
@@ -103,7 +110,7 @@ final class DraftPanel: NSPanel {
   @objc private func fillDictionaryForm() {
     let word = (editor.string as NSString).substring(with: editor.selectedRange())
     guard !word.isEmpty else {
-      showMessage("請先選取草稿中的詞")
+      showMessage(String(localized: "請先選取草稿中的詞"))
       return
     }
     original.stringValue = word
@@ -114,28 +121,28 @@ final class DraftPanel: NSPanel {
   }
   @objc private func save() {
     do {
-      guard let dictionary else { throw VoiceError("字典無法載入") }
+      guard let dictionary else { throw VoiceError(String(localized: "字典無法載入")) }
       try dictionary.upsert(
         .init(
           original.stringValue, replacement.stringValue,
           mode: mode.indexOfSelectedItem == 1 ? .auto : .suggest))
-      showMessage("詞條已儲存，從下一段生效")
+      showMessage(String(localized: "詞條已儲存，從下一段生效"))
     } catch { showMessage(error.localizedDescription) }
   }
   @objc private func clear() {
     guard !editor.string.isEmpty else { return }
     clearDraft()
-    showMessage("已清空，⌘Z 可以救回來")
+    showMessage(String(localized: "已清空，⌘Z 可以救回來"))
   }
   @objc private func copyDraft() {
     do {
       try ClipboardTarget().send(editor.string)
-      showMessage("已複製定稿")
+      showMessage(String(localized: "已複製定稿"))
     } catch { showMessage(error.localizedDescription) }
   }
   @objc private func refresh() {
     panes.removeAllItems()
-    panes.addItem(withTitle: "選擇 pane")
+    panes.addItem(withTitle: String(localized: "選擇 pane"))
     do { panes.addItems(withTitles: try TmuxPaneTarget.panes()) } catch {
       showMessage(error.localizedDescription)
     }
@@ -144,13 +151,13 @@ final class DraftPanel: NSPanel {
     guard panes.indexOfSelectedItem > 0,
       let id = panes.titleOfSelectedItem?.split(separator: " ").first
     else {
-      showMessage("請更新並選擇 pane")
+      showMessage(String(localized: "請更新並選擇 pane"))
       return
     }
     do {
       try TmuxPaneTarget(pane: String(id)).send(editor.string)
       onSent?()
-      showMessage("已貼到 \(id)，還沒按 Enter。草稿已清空，⌘Z 可復原")
+      showMessage(String(localized: "已貼到 \(String(id))，還沒按 Enter。草稿已清空，⌘Z 可復原"))
     } catch { showMessage(error.localizedDescription) }
   }
 }

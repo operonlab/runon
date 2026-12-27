@@ -12,12 +12,44 @@ import RunonCore
     AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": prompt] as CFDictionary)
   }
 
+  private static func canType() -> Bool {
+    func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+      var found: CFTypeRef?
+      let result = AXUIElementCopyAttributeValue(element, name as CFString, &found)
+      return result == .success ? found : nil
+    }
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 0.3)
+    var focus = value(system, kAXFocusedUIElementAttribute)
+    let front = NSWorkspace.shared.frontmostApplication
+    if focus == nil, let front {
+      let app = AXUIElementCreateApplication(front.processIdentifier)
+      AXUIElementSetMessagingTimeout(app, 0.3)
+      focus = value(app, kAXFocusedUIElementAttribute)
+    }
+    var role: String?
+    var editable: DarwinBoolean = false
+    var owner = front?.bundleIdentifier
+    if let focus, CFGetTypeID(focus) == AXUIElementGetTypeID() {
+      let element = focus as! AXUIElement
+      role = value(element, kAXRoleAttribute) as? String
+      AXUIElementIsAttributeSettable(
+        element, kAXSelectedTextRangeAttribute as CFString, &editable)
+      var pid: pid_t = 0
+      if AXUIElementGetPid(element, &pid) == .success {
+        owner = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? owner
+      }
+    }
+    return TypingPlace.accepts(role: role, editable: editable.boolValue, app: owner)
+  }
+
   func paste(_ raw: String) async throws {
     // A newline could submit a prompt or run a shell command.
     let text = raw.split(whereSeparator: \.isNewline).joined(separator: " ")
     guard !text.isEmpty else { return }
-    guard Self.trusted(prompt: false) else { throw VoiceError("還沒開啟「輔助使用」權限") }
-    guard !IsSecureEventInputEnabled() else { throw VoiceError("目前是密碼欄或安全輸入") }
+    guard Self.trusted(prompt: false) else { throw VoiceError(String(localized: "還沒開啟「輔助使用」權限")) }
+    guard !IsSecureEventInputEnabled() else { throw VoiceError(String(localized: "目前是密碼欄或安全輸入")) }
+    guard Self.canType() else { throw VoiceError(String(localized: "這裡沒有可以打字的地方")) }
     let held: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
     guard CGEventSource.flagsState(.hidSystemState).isDisjoint(with: held),
       let source = CGEventSource(stateID: .privateState),
@@ -27,7 +59,7 @@ import RunonCore
         keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false),
       let release = CGEvent(
         keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Command), keyDown: false)
-    else { throw VoiceError("還按著 ⌘、⌥、⌃ 或 ⇧") }
+    else { throw VoiceError(String(localized: "還按著 ⌘、⌥、⌃ 或 ⇧")) }
     let board = NSPasteboard.general
     restoring?.cancel()
     // Keep the user's clipboard once per burst, not our own previous chunk.
@@ -45,7 +77,7 @@ import RunonCore
     // Tells clipboard managers not to keep it.
     item.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
     board.clearContents()
-    guard board.writeObjects([item]) else { throw VoiceError("寫入剪貼簿失敗") }
+    guard board.writeObjects([item]) else { throw VoiceError(String(localized: "寫入剪貼簿失敗")) }
     mine = board.changeCount
     down.flags = .maskCommand
     up.flags = .maskCommand
