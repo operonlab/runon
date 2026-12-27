@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-27
+
+- Menu bar managers such as Thaw no longer show a new Runon icon for every second of recording. Icons they
+  already collected can be removed in the manager.
+
 ## [0.1.0] - 2026-12-27
 
 First public release.

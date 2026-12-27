@@ -136,6 +136,7 @@ enum HotKey: UInt32 {
         if let below = item.submenu { write(below, indent + "    ") }
       }
     }
+    print("Accessibility", CursorTarget.trusted(prompt: false))
     Task {
       await choice.load()
       languageItem.title = String(localized: "聽寫語言：\(choice.name(choice.primary))")
@@ -366,18 +367,33 @@ enum HotKey: UInt32 {
   func mark() {
     if !shown.hasSuffix(" !") { lamp(shown + " !") }
   }
-  func lamp(_ label: String) {
-    let on = label.hasPrefix("●")
-    let button = item.button
-    button?.wantsLayer = true
-    button?.layer?.cornerRadius = 5
-    button?.layer?.backgroundColor = on ? NSColor.systemRed.cgColor : nil
-    button?.attributedTitle = NSAttributedString(
-      string: " \(label) ",
+  func picture(_ label: String, on: Bool) -> NSImage {
+    let text = NSAttributedString(
+      string: label,
       attributes: [
         .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: on ? .bold : .regular),
-        .foregroundColor: on ? NSColor.white : NSColor.labelColor,
+        .foregroundColor: on ? NSColor.white : NSColor.black,
       ])
+    let size = text.size()
+    let image = NSImage(size: NSSize(width: ceil(size.width) + 10, height: 20), flipped: false) {
+      if on {
+        NSColor.systemRed.setFill()
+        NSBezierPath(roundedRect: $0, xRadius: 5, yRadius: 5).fill()
+      }
+      text.draw(at: NSPoint(x: 5, y: ($0.height - size.height) / 2))
+      return true
+    }
+    // The menu bar picks black or white itself.
+    image.isTemplate = !on
+    return image
+  }
+  func lamp(_ label: String) {
+    let on = label.hasPrefix("●")
+    // Drawn as a picture: menu bar managers tell items apart by their title, and a clock in the
+    // title makes each second look like another app.
+    item.button?.image = picture(label, on: on)
+    item.button?.setAccessibilityTitle("Runon")
+    item.button?.setAccessibilityValue(label)
     shown = label
     switch label.first {
     case "●": pill.show(label, color: .systemRed)
