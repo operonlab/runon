@@ -60,7 +60,10 @@ struct DictionaryPage: View {
             row(for: group)
               .tag(group.canonical)
               .listRowInsets(EdgeInsets(top: 0, leading: 15, bottom: 0, trailing: 15))
-              .listRowBackground(Color(nsColor: .controlBackgroundColor))
+              // An opaque row hides the system's own selection, and Delete acts on the selected one.
+              .listRowBackground(
+                selectedCanonical == group.canonical
+                  ? Color.accentColor.opacity(0.28) : Color(nsColor: .controlBackgroundColor))
               .listRowSeparator(.visible)
           }
         }
