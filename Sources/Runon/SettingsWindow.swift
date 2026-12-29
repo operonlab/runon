@@ -197,7 +197,9 @@ struct SettingsRootView: View {
           StatusDot(status: model.status)
           Text(model.status.shortLabel)
             .font(.system(size: 13))
-          Spacer()
+            .lineLimit(2)
+            .minimumScaleFactor(0.85)
+          Spacer(minLength: 4)
           Toggle(
             isOn: Binding(
               get: { model.isRunning },
@@ -207,6 +209,7 @@ struct SettingsRootView: View {
           .toggleStyle(.switch)
           .labelsHidden()
           .controlSize(.small)
+          .fixedSize()
           .accessibilityLabel(String(localized: "收音開關"))
         }
 

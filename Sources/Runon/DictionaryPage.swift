@@ -138,18 +138,19 @@ struct DictionaryPage: View {
   }
 
   private func summaryText(for group: DictionaryGroup) -> String {
+    let separator = String(localized: "、")
     switch group.modeSummary {
     case .canonicalOnly:
       return String(localized: "只寫了正確的詞，聽錯時靠發音校正")
     case .autoOnly:
-      let list = group.autoVariants.map(\.variant).joined(separator: "、")
+      let list = group.autoVariants.map(\.variant).joined(separator: separator)
       return String(localized: "聽成 \(list) → 直接換")
     case .suggestOnly:
-      let list = group.suggestVariants.map(\.variant).joined(separator: "、")
+      let list = group.suggestVariants.map(\.variant).joined(separator: separator)
       return String(localized: "聽成 \(list) → 只提示")
     case .mixed:
-      let autoList = group.autoVariants.map(\.variant).joined(separator: "、")
-      let suggestList = group.suggestVariants.map(\.variant).joined(separator: "、")
+      let autoList = group.autoVariants.map(\.variant).joined(separator: separator)
+      let suggestList = group.suggestVariants.map(\.variant).joined(separator: separator)
       return String(localized: "直接換：\(autoList) · 只提示：\(suggestList)")
     }
   }

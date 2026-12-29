@@ -179,6 +179,7 @@ struct DictationPage: View {
     return HStack(spacing: 12) {
       Text(title)
         .font(.system(size: 14, weight: .medium))
+        .fixedSize(horizontal: false, vertical: true)
       Spacer()
       Picker(
         title,

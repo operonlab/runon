@@ -90,6 +90,7 @@ struct OverviewPage: View {
               model.onIgnoreChange(change.original)
             }
             .controlSize(.small)
+            .fixedSize()
             .accessibilityLabel(String(localized: "別再改這個：\(change.original)"))
           }
           .padding(.vertical, 10)

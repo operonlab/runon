@@ -301,35 +301,74 @@ struct UpdateSheet: View {
           .multilineTextAlignment(.center)
       }
 
-      HStack(spacing: 8) {
-        if state.showsHomebrewUpdate {
-          Button("用 Homebrew 更新") {
-            launchError = nil
-            checker.runHomebrewUpdate { error in
-              launchError = error.localizedDescription
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 8) {
+          if state.showsHomebrewUpdate {
+            homebrewButton
+          }
+          if state.showsSkipButton, let version = checker.announced {
+            skipButton(version: version)
+          }
+          Spacer(minLength: 8)
+          doneButton
+          openReleasesButton
+        }
+        VStack(spacing: 8) {
+          if state.showsHomebrewUpdate || (state.showsSkipButton && checker.announced != nil) {
+            HStack(spacing: 8) {
+              if state.showsHomebrewUpdate {
+                homebrewButton
+              }
+              if state.showsSkipButton, let version = checker.announced {
+                skipButton(version: version)
+              }
             }
           }
-        }
-        if state.showsSkipButton, let version = checker.announced {
-          Button("略過這一版") {
-            checker.skip(version: version)
+          HStack(spacing: 8) {
+            Spacer()
+            doneButton
+            openReleasesButton
           }
         }
-        Spacer()
-        Button("完成") {
-          model.showUpdateSheet = false
-        }
-        .keyboardShortcut(.cancelAction)
-        Button("打開版本頁") {
-          NSWorkspace.shared.open(UpdateChecker.releasesURL)
-        }
-        .buttonStyle(.borderedProminent)
-        .keyboardShortcut(.defaultAction)
       }
       .padding(.top, 8)
     }
     .padding(24)
     .frame(width: 480)
+  }
+
+  private var homebrewButton: some View {
+    Button("用 Homebrew 更新") {
+      launchError = nil
+      checker.runHomebrewUpdate { error in
+        launchError = error.localizedDescription
+      }
+    }
+    .fixedSize()
+  }
+
+  private func skipButton(version: String) -> some View {
+    Button("略過這一版") {
+      checker.skip(version: version)
+    }
+    .fixedSize()
+  }
+
+  private var doneButton: some View {
+    Button("完成") {
+      model.showUpdateSheet = false
+    }
+    .keyboardShortcut(.cancelAction)
+    .fixedSize()
+  }
+
+  private var openReleasesButton: some View {
+    Button("打開版本頁") {
+      NSWorkspace.shared.open(UpdateChecker.releasesURL)
+    }
+    .buttonStyle(.borderedProminent)
+    .keyboardShortcut(.defaultAction)
+    .fixedSize()
   }
 
   @ViewBuilder
