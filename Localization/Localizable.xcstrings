@@ -2068,6 +2068,182 @@
           }
         }
       }
+    },
+    "別再改這個" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Don’t fix this"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今後この語は補正しない"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 바꾸지 않기"
+          }
+        }
+      }
+    },
+    "別再改這個：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Don’t fix this: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今後この語は補正しない：%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 바꾸지 않기: %@"
+          }
+        }
+      }
+    },
+    "剛才依發音改的字" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recently fixed by sound"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "さっき音で補正した語"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "방금 발음으로 바꾼 단어"
+          }
+        }
+      }
+    },
+    "沒教過的錯字也校正" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Also fix misheard words by sound"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未登録の誤字も音で補正"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "등록하지 않은 오타도 발음으로 교정"
+          }
+        }
+      }
+    },
+    "沒教過的錯字也校正（phonofix 要更新）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Also fix misheard words by sound (update phonofix)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未登録の誤字も音で補正（phonofixの更新が必要）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "등록하지 않은 오타도 발음으로 교정(phonofix 업데이트 필요)"
+          }
+        }
+      }
+    },
+    "沒教過的錯字也校正（要先安裝 phonofix）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Also fix misheard words by sound (install phonofix first)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未登録の誤字も音で補正（phonofixのインストールが必要）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "등록하지 않은 오타도 발음으로 교정(phonofix 설치 필요)"
+          }
+        }
+      }
+    },
+    "無法儲存忽略清單" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not save ignore list"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "除外リストを保存できませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제외 목록을 저장할 수 없습니다"
+          }
+        }
+      }
+    },
+    "發音校正連續失敗 3 次，這次收音已暫停使用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phonetic correction failed 3 times in a row and is paused for this recording"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "発音補正が3回続けて失敗したため、今回の録音では停止しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "발음 교정이 3번 연속 실패해 이번 녹음에서는 일시 중지했습니다"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Misheard words you have not listed can be fixed too: with [phonofix](https://github.com/operonlab/phonofix)
+  0.2.1 installed, turn on "Also fix misheard words by sound" in the menu. It compares how words sound with the
+  correct terms in your dictionary, on this Mac. Off by default. The window lists the latest fixes, each with a
+  button to never change that word again.
+
 ## [0.1.1] - 2026-12-27
 
 - The menu bar item is a small lyrebird, red while Runon listens. The words stay in the lamp and are no
