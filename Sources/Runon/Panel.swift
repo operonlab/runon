@@ -8,12 +8,16 @@ final class DraftPanel: NSPanel {
   let message = NSTextField(labelWithString: "")
   let suggestions = NSTextField(labelWithString: "")
   let toggle = NSButton(title: String(localized: "繼續"), target: nil, action: nil)
+  private let changesBox = NSStackView()
+  private let changesRows = NSStackView()
+  private var recentChanges: [SoundFixChange] = []
   private let panes = NSPopUpButton()
   private let original = NSTextField()
   private let replacement = NSTextField()
   private let mode = NSPopUpButton()
   var dictionary: UserDictionary?
   var onSent: (() -> Void)?
+  var onIgnore: ((String) -> Void)?
 
   init() {
     super.init(
@@ -38,6 +42,8 @@ final class DraftPanel: NSPanel {
     editor.font = .systemFont(ofSize: 17)
     editor.allowsUndo = true
     scroll.documentView = editor
+    scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
+    scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
     preview.textColor = .secondaryLabelColor
     preview.maximumNumberOfLines = 2
     preview.heightAnchor.constraint(equalToConstant: 40).isActive = true
@@ -45,6 +51,18 @@ final class DraftPanel: NSPanel {
       label.lineBreakMode = .byTruncatingTail
       label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
+    let changesTitle = NSTextField(labelWithString: String(localized: "剛才依發音改的字"))
+    changesTitle.font = .systemFont(ofSize: 12, weight: .medium)
+    changesTitle.textColor = .secondaryLabelColor
+    changesRows.orientation = .vertical
+    changesRows.alignment = .leading
+    changesRows.spacing = 4
+    changesBox.orientation = .vertical
+    changesBox.alignment = .leading
+    changesBox.spacing = 4
+    changesBox.addArrangedSubview(changesTitle)
+    changesBox.addArrangedSubview(changesRows)
+    changesBox.isHidden = true
     original.placeholderString = String(localized: "原字")
     replacement.placeholderString = String(localized: "改成")
     mode.addItems(withTitles: [String(localized: "只提示"), String(localized: "直接換")])
@@ -66,7 +84,7 @@ final class DraftPanel: NSPanel {
       button(String(localized: "儲存詞條"), #selector(save)),
     ])
     original.widthAnchor.constraint(equalTo: replacement.widthAnchor).isActive = true
-    let stack = NSStackView(views: [message, scroll, preview, suggestions, commands, form])
+    let stack = NSStackView(views: [message, scroll, preview, suggestions, changesBox, commands, form])
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = 9
@@ -76,6 +94,7 @@ final class DraftPanel: NSPanel {
     for row in stack.arrangedSubviews {
       row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
+    changesRows.widthAnchor.constraint(equalTo: changesBox.widthAnchor).isActive = true
     NSLayoutConstraint.activate([
       stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
       stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
@@ -97,15 +116,67 @@ final class DraftPanel: NSPanel {
     editor.replaceCharacters(in: all, with: "")
     editor.didChangeText()
   }
-  func append(_ text: String) {
+  func append(_ text: String, highlights: [NSRange] = []) {
     let ranges = editor.selectedRanges
-    editor.textStorage?.append(
-      NSAttributedString(
-        string: text,
-        attributes: [
-          .font: NSFont.systemFont(ofSize: 17), .foregroundColor: NSColor.textColor,
-        ]))
+    let piece = NSMutableAttributedString(
+      string: text,
+      attributes: [
+        .font: NSFont.systemFont(ofSize: 17), .foregroundColor: NSColor.textColor,
+      ])
+    let length = (text as NSString).length
+    for range in highlights where range.location >= 0 && range.length > 0
+      && range.location + range.length <= length
+    {
+      piece.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+    }
+    editor.textStorage?.append(piece)
     editor.selectedRanges = ranges
+  }
+  func recordChanges(_ changes: [SoundFixChange]) {
+    var updated = recentChanges
+    for change in changes.reversed() {
+      updated.removeAll { $0.original == change.original && $0.replacement == change.replacement }
+      updated.insert(change, at: 0)
+    }
+    recentChanges = Array(updated.prefix(3))
+    renderChanges()
+  }
+  private func renderChanges() {
+    for view in changesRows.arrangedSubviews {
+      changesRows.removeArrangedSubview(view)
+      view.removeFromSuperview()
+    }
+    guard !recentChanges.isEmpty else {
+      changesBox.isHidden = true
+      return
+    }
+    for (index, change) in recentChanges.enumerated() {
+      let label = NSTextField(labelWithString: "\(change.original) → \(change.replacement)")
+      label.lineBreakMode = .byTruncatingTail
+      label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+      let ignore = NSButton(
+        title: String(localized: "別再改這個"), target: self, action: #selector(ignoreChange(_:)))
+      ignore.tag = index
+      ignore.bezelStyle = .rounded
+      ignore.controlSize = .small
+      ignore.setContentHuggingPriority(.required, for: .horizontal)
+      ignore.setAccessibilityLabel(String(localized: "別再改這個：\(change.original)"))
+      let row = NSStackView(views: [label, ignore])
+      row.orientation = .horizontal
+      row.alignment = .centerY
+      row.spacing = 8
+      row.distribution = .gravityAreas
+      changesRows.addArrangedSubview(row)
+      row.widthAnchor.constraint(equalTo: changesRows.widthAnchor).isActive = true
+    }
+    changesBox.isHidden = false
+  }
+  @objc private func ignoreChange(_ sender: NSButton) {
+    guard sender.tag >= 0, sender.tag < recentChanges.count else { return }
+    let word = recentChanges[sender.tag].original
+    onIgnore?(word)
+    recentChanges.removeAll { $0.original == word }
+    renderChanges()
   }
   @objc private func fillDictionaryForm() {
     let word = (editor.string as NSString).substring(with: editor.selectedRange())

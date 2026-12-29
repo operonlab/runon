@@ -97,6 +97,20 @@ welcome.
 | Network | Only to download a language from Apple. No account, no telemetry |
 | Clipboard | Runon pastes, then puts back what you had copied |
 
+## Phonetic correction (optional)
+
+After your dictionary applies literal replacements, Runon can pass the text to `phonofix` to catch misheard
+words you have not listed, by comparing how they sound with the correct terms in your dictionary. It runs locally on your
+Mac and is off by default.
+
+Install `phonofix` (0.2.1 or later), then turn on **Also fix misheard words by sound** in the Runon menu:
+
+```bash
+brew install operonlab/tap/phonofix
+```
+
+Recent rewrites appear in the window with a button to stop rewriting a word.
+
 ## Known limitations
 
 - Text is typed while you are still speaking and is not changed afterwards. Now and then the recognizer

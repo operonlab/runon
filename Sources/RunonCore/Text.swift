@@ -141,13 +141,41 @@ public struct DictionaryEntry: Codable, Equatable, Sendable {
 
 @MainActor public struct TextPipeline {
   private let dictionary: UserDictionary
-  public init(_ dictionary: UserDictionary) { self.dictionary = dictionary }
-  public func process(_ text: String) throws -> (text: String, suggestions: [DictionaryEntry]) {
-    try dictionary.apply(text)
+  private let soundFix: SoundFix?
+  private let ignoreStore: SoundFixIgnoreStore?
+  public init(
+    _ dictionary: UserDictionary,
+    soundFix: SoundFix? = nil,
+    ignoreStore: SoundFixIgnoreStore? = nil
+  ) {
+    self.dictionary = dictionary
+    self.soundFix = soundFix
+    self.ignoreStore = ignoreStore
+  }
+  private func refine(_ text: String) -> (text: String, changes: [SoundFixChange]) {
+    guard let soundFix else { return (text, []) }
+    soundFix.updateConfiguration(
+      entries: dictionary.entries, ignored: ignoreStore?.load() ?? [])
+    return soundFix.correct(text)
+  }
+  public func process(_ text: String) throws -> (
+    text: String, suggestions: [DictionaryEntry], changes: [SoundFixChange]
+  ) {
+    let (literal, suggestions) = try dictionary.apply(text)
+    let (fixed, changes) = refine(literal)
+    return (fixed, suggestions, changes)
+  }
+  public func processWithInput(_ text: String) throws -> (
+    input: String, text: String, suggestions: [DictionaryEntry], changes: [SoundFixChange]
+  ) {
+    let (literal, suggestions) = try dictionary.apply(text)
+    let (fixed, changes) = refine(literal)
+    return (literal, fixed, suggestions, changes)
   }
   // Same text as process(), without counting a use on every live update.
   public func preview(_ text: String) throws -> String {
-    try dictionary.apply(text, counting: false).0
+    let literal = try dictionary.apply(text, counting: false).0
+    return refine(literal).text
   }
 }
 
@@ -158,6 +186,8 @@ public struct DictionaryEntry: Codable, Equatable, Sendable {
   public private(set) var segments: [Segment] = []
   public private(set) var partials: [String: String] = [:]
   public private(set) var suggestions: [DictionaryEntry] = []
+  public private(set) var lastChanges: [SoundFixChange] = []
+  public private(set) var lastSoundFixInput = ""
   public private(set) var draft = ""
   private struct Edit: Codable {
     let through: String?
@@ -211,13 +241,15 @@ public struct DictionaryEntry: Codable, Equatable, Sendable {
     switch event {
     case .partial(let text, let id): partials[id] = text
     case .final(let text, let id):
-      let result = try pipeline.process(text)
+      let result = try pipeline.processWithInput(text)
       let segment = Segment(id: id, raw: text, processed: result.text)
       try file.write(contentsOf: JSONEncoder().encode(segment) + Data([10]))
       try file.synchronize()
       segments.append(segment)
       draft += segment.processed
       suggestions = result.suggestions
+      lastChanges = result.changes
+      lastSoundFixInput = result.input
       partials[id] = nil
       return segment
     case .status(.stopped), .status(.failed): partials.removeAll()
