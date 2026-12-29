@@ -62,19 +62,15 @@ keep the permissions.
 | ⌥Z | Start or stop |
 | ⌥X | Change between your two languages (only once a second one is set) |
 
-To use other letters, always together with ⌥:
-
-```bash
-defaults write com.operonlab.runon hotKey s
-defaults write com.operonlab.runon switchKey d
-```
+Change both letters in **Settings › Dictation › Shortcuts** (always together with ⌥). The two shortcuts
+cannot use the same key.
 
 ## Languages
 
 The interface is in English, Traditional Chinese, Japanese and Korean and follows your Mac.
 
 You can dictate in every language Apple's dictation offers, more than 50 languages and regions. Runon
-starts with your Mac's language; choose another under **Dictation Language**. A language that is not on
+starts with your Mac's language; choose another in **Settings › Dictation › Dictation Language**. A language that is not on
 your Mac yet is downloaded from Apple the first time.
 
 | Tested with synthetic speech | Not tested |
@@ -94,7 +90,7 @@ welcome.
 | Sound | Recognized on your Mac. Kept on disk only until it has become text |
 | Text | A journal of what you dictated stays in `~/Library/Application Support/Runon` until you delete it |
 | Log | `~/Library/Logs/Runon/events.log` notes when Runon started and stopped and which apps came to the front while it listened, never the text |
-| Network | Only to download a language from Apple. No account, no telemetry |
+| Network | Downloads a language from Apple on first use; checks GitHub for releases only when **Check for updates automatically** is turned on or when you click **Check for Updates** (sends nothing about you or your text). No account, no telemetry |
 | Clipboard | Runon pastes, then puts back what you had copied |
 
 ## Phonetic correction (optional)
@@ -103,13 +99,13 @@ After your dictionary applies literal replacements, Runon can pass the text to `
 words you have not listed, by comparing how they sound with the correct terms in your dictionary. It runs locally on your
 Mac and is off by default.
 
-Install `phonofix` (0.2.1 or later), then turn on **Also fix misheard words by sound** in the Runon menu:
+Install `phonofix` (0.2.1 or later), then turn on **Also fix misheard words by sound** in **Settings › Dictation**:
 
 ```bash
 brew install operonlab/tap/phonofix
 ```
 
-Recent rewrites appear in the window with a button to stop rewriting a word.
+Recent rewrites appear in **Settings › Overview** and the draft window with a button to stop rewriting a word.
 
 ## Known limitations
 

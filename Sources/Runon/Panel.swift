@@ -12,12 +12,11 @@ final class DraftPanel: NSPanel {
   private let changesRows = NSStackView()
   private var recentChanges: [SoundFixChange] = []
   private let panes = NSPopUpButton()
-  private let original = NSTextField()
-  private let replacement = NSTextField()
-  private let mode = NSPopUpButton()
   var dictionary: UserDictionary?
   var onSent: (() -> Void)?
   var onIgnore: ((String) -> Void)?
+  var onAddToDictionary: ((String) -> Void)?
+  var onChangesUpdated: (([SoundFixChange]) -> Void)?
 
   init() {
     super.init(
@@ -63,14 +62,12 @@ final class DraftPanel: NSPanel {
     changesBox.addArrangedSubview(changesTitle)
     changesBox.addArrangedSubview(changesRows)
     changesBox.isHidden = true
-    original.placeholderString = String(localized: "原字")
-    replacement.placeholderString = String(localized: "改成")
-    mode.addItems(withTitles: [String(localized: "只提示"), String(localized: "直接換")])
     panes.addItem(withTitle: String(localized: "請更新 pane"))
     panes.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     var buttons = [
       toggle, button(String(localized: "清空"), #selector(clear)),
       button(String(localized: "複製"), #selector(copyDraft)),
+      button(String(localized: "加進字典…"), #selector(addToDictionary)),
     ]
     if TmuxPaneTarget.isAvailable {
       buttons += [
@@ -79,12 +76,7 @@ final class DraftPanel: NSPanel {
       ]
     }
     let commands = NSStackView(views: buttons)
-    let form = NSStackView(views: [
-      button(String(localized: "選取詞 →"), #selector(fillDictionaryForm)), original, replacement, mode,
-      button(String(localized: "儲存詞條"), #selector(save)),
-    ])
-    original.widthAnchor.constraint(equalTo: replacement.widthAnchor).isActive = true
-    let stack = NSStackView(views: [message, scroll, preview, suggestions, changesBox, commands, form])
+    let stack = NSStackView(views: [message, scroll, preview, suggestions, changesBox, commands])
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = 9
@@ -140,6 +132,11 @@ final class DraftPanel: NSPanel {
     }
     recentChanges = Array(updated.prefix(3))
     renderChanges()
+    onChangesUpdated?(recentChanges)
+  }
+  func setRecentChanges(_ changes: [SoundFixChange]) {
+    recentChanges = Array(changes.prefix(3))
+    renderChanges()
   }
   private func renderChanges() {
     for view in changesRows.arrangedSubviews {
@@ -177,28 +174,12 @@ final class DraftPanel: NSPanel {
     onIgnore?(word)
     recentChanges.removeAll { $0.original == word }
     renderChanges()
+    onChangesUpdated?(recentChanges)
   }
-  @objc private func fillDictionaryForm() {
+  @objc private func addToDictionary() {
     let word = (editor.string as NSString).substring(with: editor.selectedRange())
-    guard !word.isEmpty else {
-      showMessage(String(localized: "請先選取草稿中的詞"))
-      return
-    }
-    original.stringValue = word
-    let entry = dictionary?.entries.first { $0.variant == word }
-    replacement.stringValue = entry?.canonical ?? ""
-    mode.selectItem(at: entry?.mode == .auto ? 1 : 0)
-    makeFirstResponder(replacement)
-  }
-  @objc private func save() {
-    do {
-      guard let dictionary else { throw VoiceError(String(localized: "字典無法載入")) }
-      try dictionary.upsert(
-        .init(
-          original.stringValue, replacement.stringValue,
-          mode: mode.indexOfSelectedItem == 1 ? .auto : .suggest))
-      showMessage(String(localized: "詞條已儲存，從下一段生效"))
-    } catch { showMessage(error.localizedDescription) }
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    onAddToDictionary?(word)
   }
   @objc private func clear() {
     guard !editor.string.isEmpty else { return }

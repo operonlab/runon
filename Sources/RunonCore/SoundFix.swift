@@ -49,6 +49,15 @@ public struct SoundFixIgnoreStore: Sendable {
     try ensureParent(url)
     try data.write(to: url, options: .atomic)
   }
+  public func remove(_ word: String) throws {
+    let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    var set = Set(load())
+    guard set.remove(trimmed) != nil else { return }
+    let data = try JSONEncoder().encode(set.sorted())
+    try ensureParent(url)
+    try data.write(to: url, options: .atomic)
+  }
 }
 
 public final class SoundFix: @unchecked Sendable {

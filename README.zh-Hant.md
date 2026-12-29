@@ -56,18 +56,13 @@ brew install --cask operonlab/tap/runon
 | ⌥Z | 開始或停止 |
 | ⌥X | 在兩種語言之間切換（設了第二種語言才有） |
 
-想換成別的字母（一定要搭配 ⌥）：
-
-```bash
-defaults write com.operonlab.runon hotKey s
-defaults write com.operonlab.runon switchKey d
-```
+兩個按鍵都可以在「設定 › 聽寫 › 快捷鍵」直接改（一律搭配 ⌥），兩者不能選同一個。
 
 ## 語言
 
 介面有繁體中文、英文、日文、韓文，跟著你的 Mac 走。
 
-聽寫可以用 Apple 支援的所有語言，連同地區有 50 多種。一開始用 Mac 的語言，要換就到選單的「聽寫語言」。Mac 上還沒有的語言，第一次用會先向 Apple 下載。
+聽寫可以用 Apple 支援的所有語言，連同地區有 50 多種。一開始用 Mac 的語言，要換就到「設定 › 聽寫 › 聽寫語言」。Mac 上還沒有的語言，第一次用會先向 Apple 下載。
 
 | 用合成語音測過 | 沒測過 |
 |---|---|
@@ -84,20 +79,20 @@ defaults write com.operonlab.runon switchKey d
 | 聲音 | 在你的 Mac 上辨識，變成字之後就刪掉 |
 | 文字 | 講過的內容會記在 `~/Library/Application Support/Runon`，要自己刪 |
 | 紀錄檔 | `~/Library/Logs/Runon/events.log` 記開始和停止的時間，還有收音時切換過哪些 App，不記內容 |
-| 網路 | 只有向 Apple 下載語言時會用到。不用帳號，也不收集資料 |
+| 網路 | 第一次用某語言時向 Apple 下載；只有開啟「自動檢查更新」或按下「檢查更新」時才會問 GitHub 有沒有新版，不帶任何內容。不用帳號，也不收集資料 |
 | 剪貼簿 | Runon 用貼上的方式打字，貼完會把你原本複製的東西放回去 |
 
 ## 依發音校正錯字（選用）
 
 字典先照字面替換後，Runon 可以把結果交給 `phonofix`，拿字典裡正確的詞比發音，補救還沒列過的聽錯寫法。只在本機執行，預設關閉。
 
-安裝 `phonofix`（0.2.1 以上），再到 Runon 選單開啟「沒教過的錯字也校正」：
+安裝 `phonofix`（0.2.1 以上），再到「設定 › 聽寫」開啟「沒教過的錯字也校正」：
 
 ```bash
 brew install operonlab/tap/phonofix
 ```
 
-視窗會列出最近改過的字，不想再改某個字可以按「別再改這個」。
+「設定 › 總覽」與草稿視窗都會列出最近改過的字，不想再改某個字可以按「別再改這個」。
 
 ## 已知的限制
 

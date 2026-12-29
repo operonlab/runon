@@ -31,6 +31,145 @@ public struct DictionaryEntry: Codable, Equatable, Sendable {
   }
 }
 
+public struct DictionaryGroup: Equatable, Identifiable, Sendable {
+  public enum ModeSummary: Equatable, Sendable {
+    case canonicalOnly
+    case autoOnly
+    case suggestOnly
+    case mixed(auto: Int, suggest: Int)
+  }
+
+  public let canonical: String
+  public let entries: [DictionaryEntry]
+  public var id: String { canonical }
+
+  public var isCanonicalOnly: Bool {
+    entries.count == 1 && entries[0].variant == canonical
+  }
+
+  public var variants: [DictionaryEntry] {
+    entries.filter { $0.variant != canonical }
+  }
+
+  public var autoVariants: [DictionaryEntry] {
+    variants.filter { $0.mode == .auto }
+  }
+
+  public var suggestVariants: [DictionaryEntry] {
+    variants.filter { $0.mode == .suggest }
+  }
+
+  public var modeSummary: ModeSummary {
+    if isCanonicalOnly { return .canonicalOnly }
+    let autoCount = autoVariants.count
+    let suggestCount = suggestVariants.count
+    if autoCount > 0 && suggestCount > 0 {
+      return .mixed(auto: autoCount, suggest: suggestCount)
+    }
+    return autoCount > 0 ? .autoOnly : .suggestOnly
+  }
+
+  public var isEnabled: Bool {
+    entries.contains(where: \.enabled)
+  }
+
+  public var totalUseCount: Int {
+    entries.reduce(0) { $0 + $1.useCount }
+  }
+
+  public var allVariants: [String] {
+    entries.map(\.variant)
+  }
+
+  public static func group(_ entries: [DictionaryEntry]) -> [DictionaryGroup] {
+    var buckets: [String: [DictionaryEntry]] = [:]
+    var order: [String] = []
+    for entry in entries {
+      if buckets[entry.canonical] == nil {
+        order.append(entry.canonical)
+      }
+      buckets[entry.canonical, default: []].append(entry)
+    }
+    return order.map { DictionaryGroup(canonical: $0, entries: buckets[$0]!) }
+  }
+}
+
+/// Pure rules for opening and saving the dictionary group editor.
+public enum DictionaryEditorRules {
+  public enum PrefillAction: Equatable, Sendable {
+    case edit(DictionaryGroup)
+    case addNew(misheardVariant: String)
+    case addEmpty
+  }
+
+  public struct SavePlan: Equatable, Sendable {
+    public let canonical: String
+    public let variants: [(variant: String, mode: DictionaryEntry.Mode)]
+    public let replacing: [String]
+    public static func == (lhs: SavePlan, rhs: SavePlan) -> Bool {
+      lhs.canonical == rhs.canonical
+        && lhs.replacing == rhs.replacing
+        && lhs.variants.count == rhs.variants.count
+        && zip(lhs.variants, rhs.variants).allSatisfy {
+          $0.variant == $1.variant && $0.mode == $1.mode
+        }
+    }
+  }
+
+  /// Resolves what happens when "Add to dictionary..." is invoked with a word selected from the draft.
+  public static func prefillAction(word: String, groups: [DictionaryGroup]) -> PrefillAction {
+    let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return .addEmpty }
+    if let existing = groups.first(where: {
+      $0.canonical == trimmed || $0.entries.contains { $0.variant == trimmed }
+    }) {
+      return .edit(existing)
+    }
+    return .addNew(misheardVariant: trimmed)
+  }
+
+  /// Builds the `replaceGroup` arguments while keeping an existing self-entry (`variant == canonical`)
+  /// across renames and merging into an existing group when adding a duplicate canonical.
+  public static func savePlan(
+    isNew: Bool,
+    canonical: String,
+    variants: [(variant: String, mode: DictionaryEntry.Mode)],
+    originalCanonical: String?,
+    originalVariants: [String],
+    existingGroups: [DictionaryGroup]
+  ) -> SavePlan {
+    let trimmedCanonical = canonical.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleaned = variants
+      .map { (variant: $0.variant.trimmingCharacters(in: .whitespacesAndNewlines), mode: $0.mode) }
+      .filter { !$0.variant.isEmpty }
+
+    if isNew, let existing = existingGroups.first(where: { $0.canonical == trimmedCanonical }) {
+      var merged = existing.entries.map { (variant: $0.variant, mode: $0.mode) }
+      var seen = Set(merged.map(\.variant))
+      for item in cleaned where seen.insert(item.variant).inserted {
+        merged.append(item)
+      }
+      return SavePlan(
+        canonical: trimmedCanonical,
+        variants: merged,
+        replacing: existing.allVariants
+      )
+    }
+
+    var finalVariants = cleaned
+    if !isNew, let originalCanonical, originalVariants.contains(originalCanonical) {
+      if !finalVariants.contains(where: { $0.variant == trimmedCanonical }) {
+        finalVariants.insert((variant: trimmedCanonical, mode: .auto), at: 0)
+      }
+    }
+    return SavePlan(
+      canonical: trimmedCanonical,
+      variants: finalVariants,
+      replacing: originalVariants
+    )
+  }
+}
+
 @MainActor public final class UserDictionary {
   private let url: URL
   private var snapshot: Data?
@@ -61,11 +200,13 @@ public struct DictionaryEntry: Codable, Equatable, Sendable {
     entries = rows
   }
   public func upsert(_ entry: DictionaryEntry, replacing original: String? = nil) throws {
+    reload()
     var rows = entries
     if let i = rows.firstIndex(where: { $0.variant == (original ?? entry.variant) }) {
       var new = entry
       new.createdAt = rows[i].createdAt
       new.useCount = rows[i].useCount
+      new.source = rows[i].source
       rows[i] = new
     } else if original == nil {
       rows.append(entry)
@@ -75,11 +216,103 @@ public struct DictionaryEntry: Codable, Equatable, Sendable {
     try save(rows)
   }
   public func setEnabled(_ enabled: Bool, for variant: String) throws {
+    reload()
     guard var row = entries.first(where: { $0.variant == variant }) else {
       throw VoiceError(String(localized: "找不到詞條"))
     }
     row.enabled = enabled
     try upsert(row)
+  }
+  public func setEnabled(_ enabled: Bool, for variants: [String]) throws {
+    guard !variants.isEmpty else { return }
+    reload()
+    let targets = Set(variants)
+    var rows = entries
+    var changed = false
+    for i in rows.indices where targets.contains(rows[i].variant) {
+      if rows[i].enabled != enabled {
+        rows[i].enabled = enabled
+        changed = true
+      }
+    }
+    if changed { try save(rows) }
+  }
+  /// Replaces `originalVariants` with a new set of `(variant, mode)` pairs for `canonical` in one
+  /// atomic save. Reads external changes first so words added outside the app are kept.
+  public func replaceGroup(
+    canonical: String,
+    variants: [(variant: String, mode: DictionaryEntry.Mode)],
+    replacing originalVariants: [String] = []
+  ) throws {
+    func trim(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    let canonical = trim(canonical)
+    guard !canonical.isEmpty else {
+      throw VoiceError(String(localized: "字典有重複、空白詞條或無效計數"))
+    }
+    // A word on its own is .auto: as a suggestion it would be offered as a fix for itself.
+    let effective: [(variant: String, mode: DictionaryEntry.Mode)] =
+      variants.isEmpty
+      ? [(variant: canonical, mode: .auto)] : variants.map { (trim($0.variant), $0.mode) }
+    var seen = Set<String>()
+    for item in effective {
+      guard !item.variant.isEmpty else {
+        throw VoiceError(String(localized: "字典有重複、空白詞條或無效計數"))
+      }
+      if !seen.insert(item.variant).inserted {
+        throw VoiceError(String(localized: "寫法「\(item.variant)」重複了"))
+      }
+    }
+
+    reload()
+    let replacingSet = Set(originalVariants)
+    let existingByVariant = Dictionary(
+      entries.filter { replacingSet.contains($0.variant) }.map { ($0.variant, $0) },
+      uniquingKeysWith: { first, _ in first }
+    )
+    let remaining = entries.filter { !replacingSet.contains($0.variant) }
+    for item in effective {
+      if let conflict = remaining.first(where: { $0.variant == item.variant }) {
+        throw VoiceError(String(localized: "寫法「\(item.variant)」已與「\(conflict.canonical)」重複"))
+      }
+    }
+    let updated = effective.map { item -> DictionaryEntry in
+      if let old = existingByVariant[item.variant] {
+        var entry = DictionaryEntry(item.variant, canonical, mode: item.mode, source: old.source)
+        entry.createdAt = old.createdAt
+        entry.useCount = old.useCount
+        entry.enabled = old.enabled
+        return entry
+      }
+      return DictionaryEntry(item.variant, canonical, mode: item.mode, source: .user)
+    }
+    try save(remaining + updated)
+  }
+  /// Removes entries matching `variants` in one atomic save and returns the removed snapshots.
+  @discardableResult
+  public func remove(variants: [String]) throws -> [DictionaryEntry] {
+    guard !variants.isEmpty else { return [] }
+    reload()
+    let targets = Set(variants)
+    let removed = entries.filter { targets.contains($0.variant) }
+    guard !removed.isEmpty else { return [] }
+    let kept = entries.filter { !targets.contains($0.variant) }
+    try save(kept)
+    return removed
+  }
+  /// Adds back previously removed entries in one atomic save without touching current entries.
+  public func restore(_ deleted: [DictionaryEntry]) throws {
+    guard !deleted.isEmpty else { return }
+    try Self.validate(deleted)
+    reload()
+    for entry in deleted {
+      if let conflict = entries.first(where: { $0.variant == entry.variant }) {
+        throw VoiceError(String(localized: "寫法「\(entry.variant)」已與「\(conflict.canonical)」重複"))
+      }
+    }
+    try save(entries + deleted)
+  }
+  public func refresh() {
+    reload()
   }
   // Someone else (an agent, an editor) may add words while the app runs. A file that does not
   // parse is ignored until it does; the words already loaded keep working.
