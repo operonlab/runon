@@ -1,9 +1,10 @@
 import AppKit
+import AVFoundation
 import Carbon.HIToolbox
+import Darwin
 import RunonCore
 
-// ⌥Space belongs to the ChatGPT app. Override with
-// `defaults write com.operonlab.runon hotKey z` and `switchKey x` (one letter, always with ⌥).
+// ⌥Space belongs to the ChatGPT app. Configure both shortcuts in Settings (always with ⌥).
 enum HotKey: UInt32 {
   case toggle = 1
   case flip = 2
@@ -12,19 +13,18 @@ enum HotKey: UInt32 {
     "r": kVK_ANSI_R, "s": kVK_ANSI_S, "v": kVK_ANSI_V, "w": kVK_ANSI_W, "x": kVK_ANSI_X,
     "z": kVK_ANSI_Z,
   ]
-  private static func saved(_ key: String, _ fallback: String) -> String {
-    let letter = UserDefaults.standard.string(forKey: key)?.lowercased() ?? fallback
-    return codes[letter] == nil ? fallback : letter
+  static func defaultsKey(for which: HotKey) -> String {
+    which == .toggle ? "hotKey" : "switchKey"
   }
   var letter: String {
-    let main = Self.saved("hotKey", "z")
-    if self == .toggle { return main }
-    let other = Self.saved("switchKey", "x")
-    // Both on one key: the start key wins and this one moves aside.
-    return other != main ? other : main == "x" ? "z" : "x"
+    let resolved = HotKeyPolicy.resolve(
+      toggle: UserDefaults.standard.string(forKey: "hotKey"),
+      flip: UserDefaults.standard.string(forKey: "switchKey")
+    )
+    return self == .toggle ? resolved.toggle : resolved.flip
   }
   var code: UInt32 { UInt32(Self.codes[letter]!) }
-  var label: String { "⌥" + letter.uppercased() }
+  var label: String { HotKeyPolicy.formatLabel(letter) }
 }
 
 @MainActor final class VoiceApp: NSObject, NSApplicationDelegate, NSTextViewDelegate, NSMenuDelegate {
@@ -37,18 +37,23 @@ enum HotKey: UInt32 {
     },
     gaveUp: { [weak self] text, error in self?.undelivered(text, error) })
   let guide = PermissionGuide()
-  let notice = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+  let notice = NSMenuItem(title: "", action: #selector(openNotice), keyEquivalent: "")
+  let updateItem = NSMenuItem(title: "", action: #selector(openUpdate), keyEquivalent: "")
+  let toggleItem = NSMenuItem(title: "", action: #selector(toggle), keyEquivalent: "")
+  let flipItem = NSMenuItem(title: "", action: #selector(flip), keyEquivalent: "")
+  let settingsItem = NSMenuItem(
+    title: String(localized: "設定…"), action: #selector(openSettings), keyEquivalent: ",")
   var guided = false
   var live = StableText()
   var began = Date()
   lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   var keys: [HotKey: EventHotKeyRef] = [:]
   let choice = LanguageChoice()
-  let languageItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-  let flipItem = NSMenuItem(title: "", action: #selector(flip), keyEquivalent: "")
+  lazy var updateChecker = UpdateChecker()
+  lazy var settingsModel = SettingsModel(choice: choice, updateChecker: updateChecker)
+  lazy var settingsController = SettingsWindowController(model: settingsModel)
   let soundFix = SoundFix()
   let ignoreStore = SoundFixIgnoreStore()
-  let soundFixItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
   var soundFixStatus: SoundFixStatus = .missing
   let soundFixKey = "soundFixEnabled"
   var soundFixEnabled: Bool {
@@ -68,35 +73,41 @@ enum HotKey: UInt32 {
   var stopping: String?
   var locked = false
   var quitting = false
+  var hasUnreadWarning = false
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    if handlePreviewShotIfRequested() { return }
     let menu = NSMenu()
     menu.autoenablesItems = false
     menu.delegate = self
     notice.isHidden = true
-    notice.isEnabled = false
+    notice.target = self
     menu.addItem(notice)
-    func add(_ title: String, _ action: Selector) {
-      menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
-    }
-    add(String(localized: "停止／繼續") + "  " + HotKey.toggle.label, #selector(toggle))
-    languageItem.submenu = choice.menu
-    menu.addItem(languageItem)
+    updateItem.isHidden = true
+    updateItem.target = self
+    menu.addItem(updateItem)
+    toggleItem.target = self
+    updateToggleMenuTitle()
+    menu.addItem(toggleItem)
     flipItem.target = self
     flipItem.isHidden = true
     menu.addItem(flipItem)
-    soundFixItem.target = self
-    soundFixItem.action = #selector(toggleSoundFix)
-    updateSoundFixMenu()
-    menu.addItem(soundFixItem)
-    add(String(localized: "打開視窗：字典、沒送出的字"), #selector(show))
-    add(String(localized: "開啟直接輸入的權限…"), #selector(permission))
+    settingsItem.target = self
+    menu.addItem(settingsItem)
     menu.addItem(.separator())
-    add(String(localized: "結束"), #selector(quit))
+    let quitItem = menu.addItem(
+      withTitle: String(localized: "結束"), action: #selector(quit), keyEquivalent: "")
+    quitItem.target = self
     item.menu = menu
     NSApp.mainMenu = editMenu()
     panel.onSent = { [weak self] in self?.panel.clearDraft() }
     panel.onIgnore = { [weak self] word in self?.ignoreSoundFixWord(word) }
+    panel.onAddToDictionary = { [weak self] word in
+      self?.settingsController.openAddDictionary(prefilled: word)
+    }
+    panel.onChangesUpdated = { [weak self] changes in
+      self?.settingsModel.recentChanges = changes
+    }
     soundFix.setOnDisabled { [weak self] in
       Task { @MainActor in
         self?.panel.showMessage(String(localized: "發音校正連續失敗 3 次，這次收音已暫停使用"))
@@ -108,19 +119,29 @@ enum HotKey: UInt32 {
       preview(menu)
       return
     }
+    wireSettings()
+    updateChecker.onAnnouncedChanged = { [weak self] version in
+      self?.updateAnnouncedMenu(version)
+    }
+    updateAnnouncedMenu(updateChecker.announced)
     panel.toggle.target = self
     panel.toggle.action = #selector(toggle)
     do {
       log = try EventLog()
       let dict = try UserDictionary()
       panel.dictionary = dict
+      settingsModel.dictionary = dict
+      settingsModel.reloadGroups(from: dict.entries)
       let saved = try Transcript(TextPipeline(dict, soundFix: soundFix, ignoreStore: ignoreStore))
       transcript = saved
       panel.editor.string = saved.draft
       panel.editor.delegate = self
       panel.showMessage(String(localized: "按 \(HotKey.toggle.label) 開始收音"))
     } catch { warn(String(localized: "無法開啟資料，已禁止收音。") + " " + error.localizedDescription) }
-    Task { await refreshSoundFixStatus() }
+    Task {
+      let status = await refreshSoundFixStatus()
+      settingsModel.soundFixStatus = status
+    }
     let workspace = NSWorkspace.shared.notificationCenter
     workspace.addObserver(
       self, selector: #selector(switched), name: NSWorkspace.didActivateApplicationNotification,
@@ -146,6 +167,111 @@ enum HotKey: UInt32 {
       await recover()
     }
   }
+  private func handlePreviewShotIfRequested() -> Bool {
+    guard CommandLine.arguments.contains("--preview"),
+      let shot = UserDefaults.standard.string(forKey: "previewShot"), !shot.isEmpty
+    else { return false }
+    let rawPage = UserDefaults.standard.string(forKey: "previewPage") ?? "overview"
+    let showUpdate = rawPage == "update"
+    let mode: String? = (rawPage == "editor" || rawPage == "empty") ? rawPage : nil
+    let page: SettingsPage
+    switch rawPage {
+    case "update": page = .advanced
+    case "editor": page = .dictionary
+    case "empty": page = .overview
+    default: page = SettingsPage(rawValue: rawPage) ?? .overview
+    }
+    let dark = UserDefaults.standard.bool(forKey: "previewDark")
+    let ok = SettingsWindowController.renderPreview(
+      page: page,
+      showUpdate: showUpdate,
+      mode: mode,
+      dark: dark,
+      outputPath: shot
+    )
+    Darwin.exit(ok ? 0 : 1)
+  }
+  private func wireSettings() {
+    settingsModel.soundFixEnabled = soundFixEnabled
+    settingsModel.ignoredWords = ignoreStore.load()
+    settingsModel.toggleKey = HotKey.toggle.letter
+    settingsModel.switchKey = HotKey.flip.letter
+    settingsModel.onToggleRecording = { [weak self] in self?.toggle() }
+    settingsModel.onOpenDraft = { [weak self] in self?.show() }
+    settingsModel.onClearWarning = { [weak self] in self?.clearWarning() }
+    settingsModel.onRequestMicPermission = { [weak self] in
+      AVCaptureDevice.requestAccess(for: .audio) { granted in
+        Task { @MainActor in
+          self?.settingsModel.refreshPermissions()
+          if !granted,
+            let url = URL(
+              string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+          {
+            NSWorkspace.shared.open(url)
+          }
+        }
+      }
+    }
+    settingsModel.onRequestAccessibility = { [weak self] in self?.permission() }
+    settingsModel.onIgnoreChange = { [weak self] word in
+      guard let self else { return }
+      self.ignoreSoundFixWord(word)
+      var remaining = self.settingsModel.recentChanges
+      remaining.removeAll { $0.original == word }
+      self.settingsModel.recentChanges = remaining
+      self.panel.setRecentChanges(remaining)
+    }
+    settingsModel.onRemoveIgnored = { [weak self] word in self?.removeIgnoredWord(word) }
+    settingsModel.onSelectPrimaryLanguage = { [weak self] locale in
+      guard let self else { return }
+      self.choice.setPrimary(locale)
+      self.showLanguage()
+      if let target = self.choice.chosenPrimary, !self.choice.isInstalled(target) {
+        self.fetch(target)
+      }
+    }
+    settingsModel.onSelectSecondLanguage = { [weak self] locale in
+      self?.choice.setSecond(locale)
+    }
+    settingsModel.onChangeHotKey = { [weak self] isToggle, letter in
+      self?.changeHotKey(isToggle ? .toggle : .flip, to: letter)
+    }
+    settingsModel.onToggleSoundFix = { [weak self] enabled in
+      self?.setSoundFixEnabled(enabled)
+    }
+    settingsModel.onDictionaryChanged = { [weak self] in
+      guard let self, let dict = self.panel.dictionary else { return }
+      self.soundFix.updateConfiguration(entries: dict.entries, ignored: self.ignoreStore.load())
+    }
+    settingsModel.onOpenDataFolder = {
+      NSWorkspace.shared.activateFileViewerSelecting([voiceHome])
+    }
+    settingsModel.onRefreshSoundFix = { [weak self] in
+      await self?.refreshSoundFixStatus() ?? .missing
+    }
+  }
+  private func updateToggleMenuTitle() {
+    toggleItem.title = String(localized: "停止／繼續") + "  " + HotKey.toggle.label
+  }
+  private func updateAnnouncedMenu(_ version: String?) {
+    if let version {
+      updateItem.title = String(localized: "有新版 \(version)…")
+      updateItem.isHidden = false
+    } else {
+      updateItem.isHidden = true
+    }
+  }
+  private func syncRunningState() {
+    settingsModel.isRunning = source != nil || preparing || fetching != nil
+  }
+  private func clearWarning() {
+    hasUnreadWarning = false
+    notice.isHidden = true
+    settingsModel.warningText = nil
+    if shown.hasSuffix(" !") {
+      lamp(String(shown.dropLast(2)))
+    }
+  }
   // Shows the lamp and the window and prints the menu, without the microphone or the shortcuts.
   func preview(_ menu: NSMenu) {
     lamp(withTag("● " + String(localized: "收音中")))
@@ -166,7 +292,6 @@ enum HotKey: UInt32 {
     print("Accessibility", CursorTarget.trusted(prompt: false))
     Task {
       await choice.load()
-      languageItem.title = String(localized: "聽寫語言：\(choice.name(choice.primary))")
       if let other = choice.other(than: active) {
         flipItem.isHidden = false
         flipItem.title =
@@ -193,35 +318,28 @@ enum HotKey: UInt32 {
     NSApp.terminate(nil)
     return true
   }
-
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    settingsController.open()
+    return true
+  }
   func menuWillOpen(_ menu: NSMenu) {
-    Task { await refreshSoundFixStatus() }
-  }
-  func refreshSoundFixStatus() async {
-    soundFixStatus = await soundFix.checkStatusAsync()
-    updateSoundFixMenu()
-  }
-  func updateSoundFixMenu() {
-    let base = String(localized: "沒教過的錯字也校正")
-    switch soundFixStatus {
-    case .available:
-      soundFixItem.title = base
-      soundFixItem.isEnabled = true
-      soundFixItem.state = soundFixEnabled ? .on : .off
-    case .missing:
-      soundFixItem.title = String(localized: "沒教過的錯字也校正（要先安裝 phonofix）")
-      soundFixItem.isEnabled = false
-      soundFixItem.state = .off
-    case .outdated:
-      soundFixItem.title = String(localized: "沒教過的錯字也校正（phonofix 要更新）")
-      soundFixItem.isEnabled = false
-      soundFixItem.state = .off
+    Task {
+      let status = await refreshSoundFixStatus()
+      settingsModel.soundFixStatus = status
     }
   }
-  @objc func toggleSoundFix() {
-    guard case .available = soundFixStatus else { return }
-    soundFixEnabled.toggle()
-    updateSoundFixMenu()
+  @discardableResult
+  func refreshSoundFixStatus() async -> SoundFixStatus {
+    soundFixStatus = await soundFix.checkStatusAsync()
+    return soundFixStatus
+  }
+  func setSoundFixEnabled(_ enabled: Bool) {
+    guard case .available = soundFixStatus else {
+      settingsModel.soundFixEnabled = soundFixEnabled
+      return
+    }
+    soundFixEnabled = enabled
+    settingsModel.soundFixEnabled = enabled
     if source != nil {
       if soundFixEnabled {
         startSoundFixIfEnabled()
@@ -246,8 +364,22 @@ enum HotKey: UInt32 {
   func ignoreSoundFixWord(_ word: String) {
     do {
       try ignoreStore.add(word)
+      let ignored = ignoreStore.load()
+      settingsModel.ignoredWords = ignored
       if let dict = panel.dictionary {
-        soundFix.updateConfiguration(entries: dict.entries, ignored: ignoreStore.load())
+        soundFix.updateConfiguration(entries: dict.entries, ignored: ignored)
+      }
+    } catch {
+      panel.showMessage(String(localized: "無法儲存忽略清單") + " " + error.localizedDescription)
+    }
+  }
+  func removeIgnoredWord(_ word: String) {
+    do {
+      try ignoreStore.remove(word)
+      let ignored = ignoreStore.load()
+      settingsModel.ignoredWords = ignored
+      if let dict = panel.dictionary {
+        soundFix.updateConfiguration(entries: dict.entries, ignored: ignored)
       }
     } catch {
       panel.showMessage(String(localized: "無法儲存忽略清單") + " " + error.localizedDescription)
@@ -257,7 +389,6 @@ enum HotKey: UInt32 {
 
   var active: Locale { mic?.language ?? choice.current }
   func showLanguage() {
-    languageItem.title = String(localized: "聽寫語言：\(choice.name(choice.primary))")
     let other = choice.other(than: active)
     flipItem.isHidden = other == nil
     if let other {
@@ -303,7 +434,8 @@ enum HotKey: UInt32 {
     }
     let name = Languages.localName(language)
     record("download", Languages.id(language))
-    let task = Task {
+    let task = Task { [weak self] in
+      guard let self else { return }
       var failure: Error?
       do {
         try await Languages.download(
@@ -316,6 +448,7 @@ enum HotKey: UInt32 {
       // Cancelled: whoever did that has taken over the lamp.
       if Task.isCancelled { return }
       fetching = nil
+      syncRunningState()
       await choice.refresh()
       if failure == nil && !choice.isInstalled(language) {
         failure = VoiceError(String(localized: "這個語言的辨識模型還沒下載"))
@@ -330,6 +463,7 @@ enum HotKey: UInt32 {
       }
     }
     fetching = (task, language, start)
+    syncRunningState()
   }
   func withTag(_ label: String) -> String {
     let tag = choice.tag(active)
@@ -384,6 +518,7 @@ enum HotKey: UInt32 {
       (String(localized: "還原"), Selector(("undo:")), "z"), (String(localized: "重做"), Selector(("redo:")), "Z"),
       (String(localized: "剪下"), #selector(NSText.cut(_:)), "x"), (String(localized: "拷貝"), #selector(NSText.copy(_:)), "c"),
       (String(localized: "貼上"), #selector(NSText.paste(_:)), "v"), (String(localized: "全選"), #selector(NSText.selectAll(_:)), "a"),
+      (String(localized: "關閉視窗"), #selector(NSWindow.performClose(_:)), "w"),
     ] {
       edit.addItem(withTitle: title, action: action, keyEquivalent: key)
     }
@@ -423,31 +558,62 @@ enum HotKey: UInt32 {
     register(.toggle, on: true)
   }
   // The second key is taken only while there is a second language; otherwise it stays free.
-  func register(_ which: HotKey, on: Bool) {
+  @discardableResult
+  func register(_ which: HotKey, on: Bool, notify: Bool = true) -> OSStatus {
     if !on {
       if let old = keys.removeValue(forKey: which) { UnregisterEventHotKey(old) }
-      return
+      return noErr
     }
-    guard keys[which] == nil else { return }
+    guard keys[which] == nil else { return noErr }
     var key: EventHotKeyRef?
     let result = RegisterEventHotKey(
       which.code, UInt32(optionKey), EventHotKeyID(signature: 0x5255_4E4F, id: which.rawValue),
       GetApplicationEventTarget(), 0, &key)
     keys[which] = key
-    if result != noErr { keyFailed(which, result) }
+    if result != noErr && notify { keyFailed(which, result) }
+    return result
+  }
+  func changeHotKey(_ which: HotKey, to letter: String) -> String? {
+    guard HotKey.codes[letter] != nil else { return nil }
+    let defaultsKey = HotKey.defaultsKey(for: which)
+    let previous = which.letter
+    let wasRegistered = keys[which] != nil
+    if wasRegistered { register(which, on: false, notify: false) }
+    UserDefaults.standard.set(letter, forKey: defaultsKey)
+    let shouldRegister = which == .toggle || choice.other(than: active) != nil
+    if shouldRegister {
+      let status = register(which, on: true, notify: false)
+      if status != noErr {
+        register(which, on: false, notify: false)
+        UserDefaults.standard.set(previous, forKey: defaultsKey)
+        if wasRegistered { register(which, on: true, notify: false) }
+        return hotKeyFailureReason(letter: letter, status: status)
+      }
+    }
+    updateToggleMenuTitle()
+    showLanguage()
+    if source == nil {
+      panel.showMessage(String(localized: "按 \(HotKey.toggle.label) 開始收音"))
+    }
+    return nil
+  }
+  private func hotKeyFailureReason(letter: String, status: OSStatus) -> String {
+    let reason =
+      status == -9878
+      ? String(localized: "已被其他 App 占用")
+      : NSError(domain: NSOSStatusErrorDomain, code: Int(status)).localizedDescription
+    return String(localized: "快捷鍵 \(HotKeyPolicy.formatLabel(letter)) 不能用：") + " " + reason
   }
   func keyFailed(_ which: HotKey, _ result: OSStatus) {
-    let reason =
-      result == -9878
-      ? String(localized: "已被其他 App 占用")
-      : NSError(domain: NSOSStatusErrorDomain, code: Int(result)).localizedDescription
-    warn(String(localized: "快捷鍵 \(which.label) 不能用：") + " " + reason)
+    warn(hotKeyFailureReason(letter: which.letter, status: result))
   }
   // Never opens a window: the user is typing somewhere else. The menu bar carries it.
   func warn(_ message: String) {
     panel.showMessage(message)
     notice.title = "⚠ " + message
     notice.isHidden = false
+    hasUnreadWarning = true
+    settingsModel.warningText = message
     mark()
   }
   func mark() {
@@ -479,6 +645,7 @@ enum HotKey: UInt32 {
     item.button?.setAccessibilityTitle("Runon")
     item.button?.setAccessibilityValue(label)
     shown = label
+    settingsModel.status = RunonStatusKind.fromLamp(label)
     switch label.first {
     case "●": pill.show(label, color: .systemRed)
     case "⚠", "◌": pill.show(label, color: .systemOrange)
@@ -521,6 +688,12 @@ enum HotKey: UInt32 {
   }
   @objc func unlock(_ notification: Notification) { locked = false }
   @objc func show() { panel.orderFrontRegardless() }
+  @objc func openNotice() {
+    clearWarning()
+    show()
+  }
+  @objc func openSettings() { settingsController.open() }
+  @objc func openUpdate() { settingsController.openUpdateSheet() }
   @objc func permission() { guide.begin() }
   @objc func quit() { NSApp.terminate(nil) }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -547,14 +720,17 @@ enum HotKey: UInt32 {
     if let fetching {
       fetching.task.cancel()
       self.fetching = nil
+      syncRunningState()
       record("downloadStopped", Languages.id(fetching.language))
       lamp(stoppedLabel)
       return
     }
     preparing = true
+    syncRunningState()
     Task {
       await choice.load()
       preparing = false
+      syncRunningState()
       if choice.isInstalled(choice.current) { begin() } else { fetch(choice.current, then: true) }
     }
   }
@@ -569,6 +745,7 @@ enum HotKey: UInt32 {
       return !outbox.isEmpty || transcript.partials.values.contains { !$0.isEmpty }
     }
     source = mic
+    syncRunningState()
     lastVoice = .now
     live = StableText()
     startSoundFixIfEnabled()
@@ -576,7 +753,7 @@ enum HotKey: UInt32 {
     lamp("◌ " + String(localized: "準備"))
     panel.toggle.title = String(localized: "停止")
     panel.showMessage(String(localized: "準備中，請等選單列顯示收音"))
-    notice.isHidden = true
+    if !hasUnreadWarning { notice.isHidden = true }
     if !CursorTarget.trusted(prompt: false) && !guided {
       guided = true
       guide.begin()
@@ -659,6 +836,7 @@ enum HotKey: UInt32 {
       source = nil
       self.mic = nil
       stopping = nil
+      syncRunningState()
       showLanguage()
       lamp(stoppedLabel)
       if !notice.isHidden { mark() }
@@ -671,12 +849,25 @@ enum HotKey: UInt32 {
   // The draft only holds what could not be delivered.
   func deliver(_ text: String, highlights: [NSRange] = []) {
     guard !text.isEmpty else { return }
-    guard !panel.isKeyWindow else {
+    let keyWindow = NSApp.keyWindow
+    let textView = keyWindow?.firstResponder as? NSTextView
+    let route = SpeechRouting.route(
+      draftIsKey: keyWindow === panel,
+      ownWindowIsKey: keyWindow != nil && keyWindow !== panel,
+      editingText: textView?.isEditable == true
+    )
+    switch route {
+    case .draft:
       panel.append(text, highlights: highlights)
-      return
+    case .insert:
+      let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+      if let textView, !line.isEmpty {
+        textView.insertText(line, replacementRange: textView.selectedRange())
+      }
+    case .paste:
+      do { try transcript?.edit(panel.editor.string) } catch { record("draftFailed") }
+      outbox.add(text)
     }
-    do { try transcript?.edit(panel.editor.string) } catch { record("draftFailed") }
-    outbox.add(text)
   }
   func undelivered(_ text: String, _ error: Error) {
     panel.append(text)

@@ -328,3 +328,216 @@ private func runScript(_ url: URL) throws -> Int32 {
   try store.remove("gamma")
   #expect(store.load() == ["beta"])
 }
+
+// MARK: - SettingsRules
+
+@Test func speechRoutingRespectsOwnWindowAndTextInput() {
+  #expect(SpeechRouting.route(draftIsKey: true, ownWindowIsKey: true, editingText: true) == .draft)
+  #expect(SpeechRouting.route(draftIsKey: false, ownWindowIsKey: true, editingText: true) == .insert)
+  #expect(SpeechRouting.route(draftIsKey: false, ownWindowIsKey: true, editingText: false) == .draft)
+  #expect(SpeechRouting.route(draftIsKey: false, ownWindowIsKey: false, editingText: false) == .paste)
+}
+
+@Test func runonStatusFromLampMapsEveryState() {
+  #expect(RunonStatusKind.fromLamp("● 中　收音中 0:12") == .listening)
+  #expect(RunonStatusKind.fromLamp("● 收音中 !") == .listening)
+  #expect(RunonStatusKind.fromLamp("○ 中　待命，直接講就好") == .resting)
+  #expect(RunonStatusKind.fromLamp("◌ 準備") == .preparing)
+  #expect(RunonStatusKind.fromLamp("◌ 下載日文 42%") == .downloading)
+  #expect(RunonStatusKind.fromLamp("⚠ 中斷") == .interrupted)
+  #expect(RunonStatusKind.fromLamp("■ 已停止") == .stopped)
+}
+
+@Test func dictionaryEditorPrefillHandlesThreeCases() {
+  let groups = DictionaryGroup.group([
+    DictionaryEntry("read is", "Redis", mode: .auto),
+    DictionaryEntry("Kubernetes", "Kubernetes", mode: .auto),
+  ])
+  #expect(DictionaryEditorRules.prefillAction(word: "read is", groups: groups) == .edit(groups[0]))
+  #expect(DictionaryEditorRules.prefillAction(word: "Kubernetes", groups: groups) == .edit(groups[1]))
+  #expect(DictionaryEditorRules.prefillAction(word: "post grass", groups: groups) == .addNew(misheardVariant: "post grass"))
+  #expect(DictionaryEditorRules.prefillAction(word: "   ", groups: groups) == .addEmpty)
+}
+
+@Test func dictionaryEditorSavePreservesSelfEntryAndMergesExistingGroup() {
+  let existing = DictionaryGroup.group([
+    DictionaryEntry("Redis", "Redis", mode: .auto),
+    DictionaryEntry("read is", "Redis", mode: .auto),
+    DictionaryEntry("red is", "Redis", mode: .suggest),
+  ])
+
+  // Editing and renaming keeps the self-entry following the new canonical.
+  let renamed = DictionaryEditorRules.savePlan(
+    isNew: false,
+    canonical: "Redis DB",
+    variants: [("read is", .auto)],
+    originalCanonical: "Redis",
+    originalVariants: ["Redis", "read is", "red is"],
+    existingGroups: existing
+  )
+  #expect(renamed.canonical == "Redis DB")
+  #expect(renamed.variants.first?.variant == "Redis DB")
+  #expect(renamed.variants.first?.mode == .auto)
+  #expect(renamed.variants.contains { $0.variant == "read is" && $0.mode == .auto })
+
+  // Adding a word whose canonical already exists merges new variants while keeping old ones.
+  let merged = DictionaryEditorRules.savePlan(
+    isNew: true,
+    canonical: "Redis",
+    variants: [("read is", .suggest), ("ray dis", .auto)],
+    originalCanonical: nil,
+    originalVariants: [],
+    existingGroups: existing
+  )
+  #expect(merged.replacing == ["Redis", "read is", "red is"])
+  #expect(merged.variants.count == 4)
+  #expect(merged.variants.contains { $0.variant == "read is" && $0.mode == .auto })
+  #expect(merged.variants.contains { $0.variant == "ray dis" && $0.mode == .auto })
+}
+
+@MainActor @Test func undoRedoCyclesThreeTimesSymmetrically() throws {
+  let root = try tempDir()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let dict = try UserDictionary(url: root.appending(path: "dictionary.json"))
+  try dict.upsert(DictionaryEntry("a", "A", mode: .auto, source: .llm))
+  try dict.upsert(DictionaryEntry("b", "B", mode: .suggest, source: .user))
+
+  let undoManager = UndoManager()
+  undoManager.groupsByEvent = false
+
+  @MainActor final class Helper {
+    let dict: UserDictionary
+    let undoManager: UndoManager
+    init(_ dict: UserDictionary, _ undoManager: UndoManager) {
+      self.dict = dict
+      self.undoManager = undoManager
+    }
+    func remove(_ variants: [String]) throws {
+      let removed = try dict.remove(variants: variants)
+      guard !removed.isEmpty else { return }
+      undoManager.beginUndoGrouping()
+      undoManager.registerUndo(withTarget: self) { target in
+        MainActor.assumeIsolated { target.restore(removed) }
+      }
+      undoManager.endUndoGrouping()
+    }
+    func restore(_ entries: [DictionaryEntry]) {
+      try! dict.restore(entries)
+      let variants = entries.map(\.variant)
+      undoManager.registerUndo(withTarget: self) { target in
+        MainActor.assumeIsolated {
+          let deleted = try! target.dict.remove(variants: variants)
+          target.undoManager.registerUndo(withTarget: target) { t in
+            MainActor.assumeIsolated { t.restore(deleted) }
+          }
+        }
+      }
+    }
+  }
+
+  let helper = Helper(dict, undoManager)
+  try helper.remove(["a"])
+  #expect(dict.entries.map(\.variant) == ["b"])
+
+  // Cycle 1: Undo -> restored
+  undoManager.undo()
+  #expect(Set(dict.entries.map(\.variant)) == ["a", "b"])
+  // Cycle 2: Redo -> deleted again
+  undoManager.redo()
+  #expect(dict.entries.map(\.variant) == ["b"])
+  // Cycle 3: Undo -> restored again
+  undoManager.undo()
+  #expect(Set(dict.entries.map(\.variant)) == ["a", "b"])
+}
+
+@Test func hotKeyPolicyPreventsCollisionAndFormatsLabels() {
+  #expect(HotKeyPolicy.resolve(toggle: "z", flip: "z") == (toggle: "z", flip: "x"))
+  #expect(HotKeyPolicy.resolve(toggle: "x", flip: "x") == (toggle: "x", flip: "z"))
+  #expect(HotKeyPolicy.resolve(toggle: "invalid", flip: nil) == (toggle: "z", flip: "x"))
+  #expect(HotKeyPolicy.resolve(toggle: "d", flip: "r") == (toggle: "d", flip: "r"))
+  #expect(!HotKeyPolicy.canPick("z", other: "Z"))
+  #expect(HotKeyPolicy.canPick("x", other: "z"))
+  #expect(HotKeyPolicy.formatLabel("z") == "⌥Z")
+}
+
+@Test func languageSectionRulesSplitsThreeBuckets() {
+  let sections = LanguageSectionRules.split(
+    supportedIDs: ["en-US", "zh-TW", "ja-JP", "ko-KR", "it-IT", "fr-FR", "nl-NL"],
+    installedIDs: ["zh-TW", "en-US"],
+    automaticID: "zh-TW",
+    chosenID: "it-IT",
+    excluding: "en-US"
+  )
+  #expect(sections.installed == ["zh-TW"])
+  #expect(sections.suggested == ["fr-FR", "it-IT", "ja-JP", "ko-KR"])
+  #expect(sections.others == ["nl-NL"])
+}
+
+@Test func updatePanelStateHandlesSelfBuiltHomebrewAndManual() {
+  let selfBuilt = UpdatePanelState.make(
+    currentVersion: "0.0.0",
+    isChecking: false,
+    result: .newer("0.2.1"),
+    lastSuccess: .newer("0.2.1"),
+    latestPublicVersion: "0.2.1",
+    announced: nil,
+    homebrewPath: "/opt/homebrew/bin/brew"
+  )
+  #expect(selfBuilt.isSelfBuilt)
+  #expect(selfBuilt.headline == .selfBuilt(latestPublic: "0.2.1"))
+  #expect(!selfBuilt.showsHomebrewUpdate)
+  #expect(!selfBuilt.showsManualInstallCommand)
+  #expect(!selfBuilt.showsSkipButton)
+
+  let selfBuiltFailed = UpdatePanelState.make(
+    currentVersion: "0.0.0",
+    isChecking: false,
+    result: .failed("timeout"),
+    lastSuccess: nil,
+    latestPublicVersion: nil,
+    announced: nil,
+    homebrewPath: nil
+  )
+  #expect(selfBuiltFailed.headline == .failed("timeout"))
+
+  let brew = UpdatePanelState.make(
+    currentVersion: "0.2.0",
+    isChecking: false,
+    result: .newer("0.2.1"),
+    lastSuccess: .newer("0.2.1"),
+    latestPublicVersion: "0.2.1",
+    announced: "0.2.1",
+    homebrewPath: "/opt/homebrew/bin/brew"
+  )
+  #expect(!brew.isSelfBuilt)
+  #expect(brew.headline == .newer("0.2.1"))
+  #expect(brew.showsHomebrewUpdate)
+  #expect(!brew.showsManualInstallCommand)
+  #expect(brew.showsSkipButton)
+
+  let brewUpToDate = UpdatePanelState.make(
+    currentVersion: "0.2.0",
+    isChecking: false,
+    result: .upToDate,
+    lastSuccess: .upToDate,
+    latestPublicVersion: "0.2.0",
+    announced: nil,
+    homebrewPath: "/opt/homebrew/bin/brew"
+  )
+  #expect(!brewUpToDate.showsHomebrewUpdate)
+  #expect(!brewUpToDate.showsManualInstallCommand)
+
+  let manual = UpdatePanelState.make(
+    currentVersion: "0.2.0",
+    isChecking: false,
+    result: .upToDate,
+    lastSuccess: .upToDate,
+    latestPublicVersion: "0.2.0",
+    announced: nil,
+    homebrewPath: nil
+  )
+  #expect(manual.headline == .upToDate)
+  #expect(!manual.showsHomebrewUpdate)
+  #expect(!manual.showsManualInstallCommand)
+  #expect(!manual.showsSkipButton)
+}

@@ -94,6 +94,82 @@ public struct DictionaryGroup: Equatable, Identifiable, Sendable {
   }
 }
 
+/// Pure rules for opening and saving the dictionary group editor.
+public enum DictionaryEditorRules {
+  public enum PrefillAction: Equatable, Sendable {
+    case edit(DictionaryGroup)
+    case addNew(misheardVariant: String)
+    case addEmpty
+  }
+
+  public struct SavePlan: Equatable, Sendable {
+    public let canonical: String
+    public let variants: [(variant: String, mode: DictionaryEntry.Mode)]
+    public let replacing: [String]
+    public static func == (lhs: SavePlan, rhs: SavePlan) -> Bool {
+      lhs.canonical == rhs.canonical
+        && lhs.replacing == rhs.replacing
+        && lhs.variants.count == rhs.variants.count
+        && zip(lhs.variants, rhs.variants).allSatisfy {
+          $0.variant == $1.variant && $0.mode == $1.mode
+        }
+    }
+  }
+
+  /// Resolves what happens when "Add to dictionary..." is invoked with a word selected from the draft.
+  public static func prefillAction(word: String, groups: [DictionaryGroup]) -> PrefillAction {
+    let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return .addEmpty }
+    if let existing = groups.first(where: {
+      $0.canonical == trimmed || $0.entries.contains { $0.variant == trimmed }
+    }) {
+      return .edit(existing)
+    }
+    return .addNew(misheardVariant: trimmed)
+  }
+
+  /// Builds the `replaceGroup` arguments while keeping an existing self-entry (`variant == canonical`)
+  /// across renames and merging into an existing group when adding a duplicate canonical.
+  public static func savePlan(
+    isNew: Bool,
+    canonical: String,
+    variants: [(variant: String, mode: DictionaryEntry.Mode)],
+    originalCanonical: String?,
+    originalVariants: [String],
+    existingGroups: [DictionaryGroup]
+  ) -> SavePlan {
+    let trimmedCanonical = canonical.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleaned = variants
+      .map { (variant: $0.variant.trimmingCharacters(in: .whitespacesAndNewlines), mode: $0.mode) }
+      .filter { !$0.variant.isEmpty }
+
+    if isNew, let existing = existingGroups.first(where: { $0.canonical == trimmedCanonical }) {
+      var merged = existing.entries.map { (variant: $0.variant, mode: $0.mode) }
+      var seen = Set(merged.map(\.variant))
+      for item in cleaned where seen.insert(item.variant).inserted {
+        merged.append(item)
+      }
+      return SavePlan(
+        canonical: trimmedCanonical,
+        variants: merged,
+        replacing: existing.allVariants
+      )
+    }
+
+    var finalVariants = cleaned
+    if !isNew, let originalCanonical, originalVariants.contains(originalCanonical) {
+      if !finalVariants.contains(where: { $0.variant == trimmedCanonical }) {
+        finalVariants.insert((variant: trimmedCanonical, mode: .auto), at: 0)
+      }
+    }
+    return SavePlan(
+      canonical: trimmedCanonical,
+      variants: finalVariants,
+      replacing: originalVariants
+    )
+  }
+}
+
 @MainActor public final class UserDictionary {
   private let url: URL
   private var snapshot: Data?
