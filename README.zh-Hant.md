@@ -78,7 +78,7 @@ brew install --cask operonlab/tap/runon
 |---|---|
 | 聲音 | 在你的 Mac 上辨識，變成字之後就刪掉 |
 | 文字 | 講過的內容會記在 `~/Library/Application Support/Runon`，要自己刪 |
-| 紀錄檔 | `~/Library/Logs/Runon/events.log` 記開始和停止的時間，還有收音時切換過哪些 App，不記內容 |
+| 紀錄檔 | `~/Library/Logs/Runon/events.log`（最多留 5 份，各 1 MB）記開始、停止、中斷、錯誤、設定改變、麥克風的名稱，還有收音時切換過哪些 App；不記你講的話、字典的詞、剪貼簿或視窗標題 |
 | 網路 | 第一次用某語言時向 Apple 下載；只有開啟「自動檢查更新」或按下「檢查更新」時才會問 GitHub 有沒有新版，不帶任何內容。不用帳號，也不收集資料 |
 | 剪貼簿 | Runon 用貼上的方式打字，貼完會把你原本複製的東西放回去 |
 
@@ -109,6 +109,10 @@ brew install operonlab/tap/phonofix
 | 某個語言開不起來 | 第一次用要下載，需要網路 |
 | 常聽錯某些詞 | 加進字典。環境安靜最有幫助 |
 | 紀錄檔 | `~/Library/Logs/Runon/events.log` |
+
+### 回報問題
+
+打開「設定」›「進階」，按「拷貝診斷資訊」（或在終端機跑 `Runon diagnose`）。內容包含版本、macOS、機型、權限、設定、字典筆數和最近 200 筆紀錄，不會有你講過的話或字典的詞。按「拷貝診斷資訊」時也會在紀錄最後記一筆 `report`，方便對時間。
 
 ## 從原始碼建置
 

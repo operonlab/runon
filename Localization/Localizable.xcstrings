@@ -893,6 +893,28 @@
         }
       }
     },
+    "只記發生什麼事，不記你講的內容" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Records what happened, never what you said"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "起きたことだけを記録し、話した内容は記録しません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일어난 일만 기록하며 말한 내용은 기록하지 않습니다"
+          }
+        }
+      }
+    },
     "可以用" : {
       "localizations" : {
         "en" : {
@@ -933,6 +955,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Homebrew로 설치:"
+          }
+        }
+      }
+    },
+    "問題紀錄" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diagnostic log"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "問題ログ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "문제 로그"
           }
         }
       }
@@ -1335,6 +1379,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "허용됨"
+          }
+        }
+      }
+    },
+    "已拷貝" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copied"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピーしました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복사됨"
           }
         }
       }
@@ -1863,6 +1929,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "명령 복사"
+          }
+        }
+      }
+    },
+    "拷貝診斷資訊" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Diagnostics"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "診断情報をコピー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "진단 정보 복사"
           }
         }
       }

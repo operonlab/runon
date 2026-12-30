@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import CoreAudio
 
 @MainActor public final class AppleSpeechSource: InputSource {
   private let channel = AsyncStream<InputEvent>.makeStream()
@@ -7,6 +8,7 @@ import AppKit
   public var onVoice: (() -> Void)?
   // Whether recent speech still has to become delivered text; decides what audio is kept.
   public var undelivered: () -> Bool = { false }
+  public private(set) var currentMicrophoneName: String = "unknown"
   private var engine: AVAudioEngine?
   private var input: AsyncStream<AVReadOnlyAudioPCMBuffer>.Continuation?
   private var writer: Task<Void, Never>?
@@ -21,13 +23,17 @@ import AppKit
   private var last = ContinuousClock.now
   private let folder = voiceHome.appending(path: "Audio/" + UUID().uuidString)
   public init(_ language: Locale, vocabulary: @escaping () -> [String] = { [] }) {
+    currentMicrophoneName = Self.defaultInputDeviceName()
     relay = Relay(language, vocabulary: vocabulary) { [channel] in channel.continuation.yield($0) }
     relay.onVoice = { [weak self] in self?.onVoice?() }
     relay.onReady = { [weak self] in
       guard let self, active, engine == nil else { return }
-      rebuild()
+      rebuild(reason: "unknown")
     }
-    relay.onTrouble = { [weak self] _ in self?.markStalled() }
+    relay.onTrouble = { [weak self] error in
+      let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+      self?.markStalled(reason: message.isEmpty ? "unknown" : message)
+    }
     relay.onGivingUp = { [weak self] error in
       Task { await self?.end(error.localizedDescription) }
     }
@@ -66,7 +72,7 @@ import AppKit
       forName: NSWorkspace.didWakeNotification,
       object: nil, queue: .main
     ) { [weak self] _ in
-      Task { @MainActor in self?.rebuild() }
+      Task { @MainActor in self?.rebuild(reason: "wake") }
     }
     watchdog = Task { [weak self] in
       while !Task.isCancelled {
@@ -75,7 +81,7 @@ import AppKit
         if engine != nil || relay.isOpen,
           CapturePolicy.needsRebuild(bufferGap: last.duration(to: .now))
         {
-          rebuild()
+          rebuild(reason: "buffer-gap")
         }
       }
     }
@@ -83,10 +89,43 @@ import AppKit
     relay.prepare()
   }
 
-  private func markStalled() {
+  public static func stallReasonForDeviceChange(previous: String, next: String) -> String {
+    if previous != next {
+      return "mic-changed: \(previous) -> \(next)"
+    }
+    return "audio-config-changed"
+  }
+
+  public static func defaultInputDeviceName() -> String {
+    var deviceID = AudioDeviceID(0)
+    var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwarePropertyDefaultInputDevice,
+      mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain
+    )
+    let status = AudioObjectGetPropertyData(
+      AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &deviceID)
+    guard status == noErr, deviceID != kAudioObjectUnknown else { return "unknown" }
+    var name: Unmanaged<CFString>?
+    var nameSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+    var nameAddress = AudioObjectPropertyAddress(
+      mSelector: kAudioObjectPropertyName,
+      mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain
+    )
+    let nameStatus = AudioObjectGetPropertyData(
+      deviceID, &nameAddress, 0, nil, &nameSize, &name)
+    guard nameStatus == noErr, let value = name?.takeRetainedValue() as String?, !value.isEmpty
+    else { return "unknown" }
+    return value
+  }
+
+  private func markStalled(reason: String) {
     if !stalled {
       stalled = true
-      status(.stalled)
+      let clean = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+      status(.stalled(clean.isEmpty ? "unknown" : clean))
     }
   }
   private func removeEngine() {
@@ -98,10 +137,11 @@ import AppKit
     engine?.inputNode.removeTap(onBus: 0)
     engine = nil
   }
-  private func rebuild() {
+  private func rebuild(reason: String) {
     guard active, let input else { return }
-    if engine != nil || ready { markStalled() }
+    if engine != nil || ready { markStalled(reason: reason) }
     removeEngine()
+    currentMicrophoneName = Self.defaultInputDeviceName()
     last = .now
     let next = AVAudioEngine()
     let node = next.inputNode
@@ -118,13 +158,17 @@ import AppKit
       ) { [weak self, weak next] _ in
         Task { @MainActor in
           guard let self, let next, self.engine === next else { return }
-          self.rebuild()
+          let nextMic = Self.defaultInputDeviceName()
+          let why = Self.stallReasonForDeviceChange(
+            previous: self.currentMicrophoneName, next: nextMic)
+          self.rebuild(reason: why)
         }
       }
       try next.start()
     } catch {
       removeEngine()
-      markStalled()
+      let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+      markStalled(reason: message.isEmpty ? "engine-start-failed" : message)
     }
   }
   private func accept(_ block: AVReadOnlyAudioPCMBuffer) -> (needed: Bool, language: String) {

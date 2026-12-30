@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+- When something goes wrong, the log now says why: what interrupted the microphone, which app did not take the
+  text, what phonofix did, and whether Runon quit normally the last time. What you say and the words in your
+  dictionary are never in it.
+- **Copy Diagnostics** under Settings › Advanced puts the version, permissions, settings and the latest events on
+  the clipboard, ready to paste into a report. `Runon diagnose` prints the same in Terminal.
+- The log no longer grows without end: at 1 MB it starts a new file and keeps five.
+
 ## [0.2.0] - 2026-12-30
 
 - A settings window: languages, shortcuts, permissions and the dictionary are now in one place. Open it with

@@ -89,7 +89,7 @@ welcome.
 |---|---|
 | Sound | Recognized on your Mac. Kept on disk only until it has become text |
 | Text | A journal of what you dictated stays in `~/Library/Application Support/Runon` until you delete it |
-| Log | `~/Library/Logs/Runon/events.log` notes when Runon started and stopped and which apps came to the front while it listened, never the text |
+| Log | `~/Library/Logs/Runon/events.log` (up to 5 files, 1 MB each) records events such as start, stop, stalls, errors, settings changes, the name of your microphone, and which apps came to the front while listening. Never what you say, dictionary words, clipboard, or window titles |
 | Network | Downloads a language from Apple on first use; checks GitHub for releases only when **Check for updates automatically** is turned on or when you click **Check for Updates** (sends nothing about you or your text). No account, no telemetry |
 | Clipboard | Runon pastes, then puts back what you had copied |
 
@@ -123,6 +123,10 @@ Recent rewrites appear in **Settings › Overview** and the draft window with a 
 | A language does not start | The first use needs a network connection for the download |
 | Words come out wrong | Add them to the dictionary. A recording in a quiet room helps more than anything else |
 | Logs | `~/Library/Logs/Runon/events.log` |
+
+### Reporting a problem
+
+Open **Settings › Advanced** and click **Copy Diagnostics** (or run `Runon diagnose` in Terminal). The copied text contains your version, macOS, hardware, permissions, settings, dictionary count, and the last 200 log lines — never what you dictated or your dictionary words. Clicking **Copy Diagnostics** also writes a `report` line to the log so the timestamp lines up.
 
 ## Build from source
 

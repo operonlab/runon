@@ -27,6 +27,17 @@ public enum SoundFixStatus: Equatable, Sendable {
   }
 }
 
+public enum SoundFixEvent: Equatable, Sendable {
+  case started(version: String)
+  case warmupFailed(reason: String)
+  case timeout(ms: Int)
+  case workerDied
+  case restarted
+  case disabled
+  case missing
+  case outdated(version: String)
+}
+
 public struct SoundFixIgnoreStore: Sendable {
   public let url: URL
   public init(url: URL = voiceHome.appending(path: "phonofix-ignore.json")) {
@@ -306,6 +317,8 @@ public final class SoundFix: @unchecked Sendable {
   private var lastInput: String?
   private var lastOutput: (text: String, changes: [SoundFixChange])?
   private var onDisabled: (@Sendable () -> Void)?
+  private var onEvent: (@Sendable (SoundFixEvent) -> Void)?
+  private var executableVersion: String?
 
   public init(
     candidates: [String] = SoundFix.defaultCandidates,
@@ -323,6 +336,19 @@ public final class SoundFix: @unchecked Sendable {
     stateLock.lock()
     defer { stateLock.unlock() }
     self.onDisabled = handler
+  }
+
+  public func setOnEvent(_ handler: (@Sendable (SoundFixEvent) -> Void)?) {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    self.onEvent = handler
+  }
+
+  private func emit(_ event: SoundFixEvent) {
+    stateLock.lock()
+    let handler = onEvent
+    stateLock.unlock()
+    handler?(event)
   }
 
   public func checkStatus() -> SoundFixStatus {
@@ -554,6 +580,7 @@ public final class SoundFix: @unchecked Sendable {
     entries: [DictionaryEntry],
     ignored: [String],
     executablePath: String? = nil,
+    executableVersion: String? = nil,
     warmup: Bool = true
   ) {
     let config = Config(
@@ -577,6 +604,9 @@ public final class SoundFix: @unchecked Sendable {
     if let executablePath {
       self.executablePath = executablePath
     }
+    if let executableVersion {
+      self.executableVersion = executableVersion
+    }
     let needsCheck = enabled && self.executablePath == nil
     stateLock.unlock()
 
@@ -585,18 +615,24 @@ public final class SoundFix: @unchecked Sendable {
       guard let self, enabled else { return }
       if needsCheck {
         let status = Self.check(candidates: self.candidates, timeout: self.checkTimeout)
-        guard case .available(let path, _) = status else {
+        guard case .available(let path, let version) = status else {
           self.stateLock.lock()
           if self.generation == gen {
             self.active = false
             self.warming = false
           }
           self.stateLock.unlock()
+          switch status {
+          case .missing: self.emit(.missing)
+          case .outdated(_, let version): self.emit(.outdated(version: version))
+          case .available: break
+          }
           return
         }
         self.stateLock.lock()
         if self.generation == gen {
           self.executablePath = path
+          self.executableVersion = version
         }
         self.stateLock.unlock()
       }
@@ -707,6 +743,7 @@ public final class SoundFix: @unchecked Sendable {
     do {
       created = try Worker(executable: executable, config: config)
     } catch {
+      emit(.warmupFailed(reason: error.localizedDescription))
       handleWarmupFailure(generation: gen, worker: nil)
       return
     }
@@ -729,13 +766,17 @@ public final class SoundFix: @unchecked Sendable {
       return
     }
     if ok {
+      let version = self.executableVersion ?? "unknown"
       self.worker = created
       self.warming = false
       self.warmedUp = true
       stateLock.unlock()
+      emit(.started(version: version))
     } else {
+      let alive = created.process.isRunning
       stateLock.unlock()
       created.shutdown()
+      emit(alive ? .warmupFailed(reason: "timeout") : .workerDied)
       handleWarmupFailure(generation: gen, worker: nil)
     }
   }
@@ -756,7 +797,12 @@ public final class SoundFix: @unchecked Sendable {
     stateLock.unlock()
     failed?.shutdown()
     // Without another try the feature would stay off for the whole recording without a word.
-    if retry { scheduleWarmup(generation: gen) }
+    if retry {
+      emit(.restarted)
+      scheduleWarmup(generation: gen)
+    } else if notify != nil {
+      emit(.disabled)
+    }
     notify?()
   }
 
@@ -786,6 +832,10 @@ public final class SoundFix: @unchecked Sendable {
     stateLock.unlock()
 
     guard let response = current.exchange(text, deadline: deadline) else {
+      let alive = current.process.isRunning
+      let ms = Int(
+        max(0, timeout.components.seconds * 1000 + timeout.components.attoseconds / 1_000_000_000_000_000))
+      emit(alive ? .timeout(ms: ms) : .workerDied)
       var notify: (@Sendable () -> Void)?
       var shouldRestart = false
       var restartGen: UInt64 = 0
@@ -808,6 +858,11 @@ public final class SoundFix: @unchecked Sendable {
 
       let shouldScheduleRestart = shouldRestart
       let scheduledGen = restartGen
+      if shouldScheduleRestart {
+        emit(.restarted)
+      } else if notify != nil {
+        emit(.disabled)
+      }
       lifecycleQueue.async { [weak self] in
         current.shutdown()
         if shouldScheduleRestart {
