@@ -1,23 +1,18 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - 2026-12-30
 
-- **Settings window** (⌘, or reopen Runon from Finder/Spotlight): four pages — Overview (recording switch,
-  permissions, recent phonetic fixes, draft window shortcut), Dictation (languages, shortcuts, phonetic
-  correction, ignored words), Dictionary (search, grouped add/edit/delete with ⌘Z undo), and Advanced
-  (open at login, update checks, data folder). Changes apply immediately.
-- **Update check**: optional daily check against GitHub (off by default; sends no data, never downloads
-  or installs automatically). You can also check manually from Advanced, the sidebar version, or the
-  menu's update item. Homebrew cask installs can open Terminal to run the upgrade; self-built copies
-  show the latest public version without offering an upgrade.
-- **Open at Login**: optional toggle in Settings › Advanced using macOS Login Items (off by default).
-- **Simpler menu**: keeps warnings (click to open the draft window), an available update item,
-  Start / Stop, Switch language (when a second language is set), Settings… (⌘,), and Quit. Language
-  selection, phonetic correction, permissions, and the dictionary moved into Settings.
-- **Phonetic correction**: with [phonofix](https://github.com/operonlab/phonofix) 0.2.1 installed, turn on
-  "Also fix misheard words by sound" in Settings › Dictation. It compares how words sound with the correct
-  terms in your dictionary, on this Mac. Off by default. Recent fixes appear in both Overview and the draft
-  window with a button to never change that word again; ignored words can be restored in Dictation.
+- A settings window: languages, shortcuts, permissions and the dictionary are now in one place. Open it with
+  **Settings…** in the menu, or open Runon again. Changes apply at once.
+- The dictionary can be searched, edited and switched off word by word. Deleting can be undone with ⌘Z.
+- Misheard words you have not listed can be fixed too: with [phonofix](https://github.com/operonlab/phonofix)
+  0.2.1 or later installed, turn on **Also fix misheard words by sound** under Dictation. It compares how words
+  sound with the correct terms in your dictionary, on this Mac. Off by default. The latest fixes are listed,
+  each with a button to never change that word again.
+- Runon can check GitHub for a new version once a day, and can open at login. Both are off by default. It only
+  tells you; a copy installed with Homebrew can start the upgrade from the same window.
+- The menu keeps start and stop, the language switch, settings and quit. A warning in the menu opens the draft
+  window when clicked.
 
 ## [0.1.1] - 2026-12-27
 
