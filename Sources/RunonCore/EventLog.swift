@@ -299,6 +299,8 @@ public final class EventLog: @unchecked Sendable {
       }
 
       if handle == nil {
+        // Logs from before 0.2.1 were readable by everyone on the Mac.
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         let opened = try FileHandle(forWritingTo: url)
         try opened.seekToEnd()
         handle = opened

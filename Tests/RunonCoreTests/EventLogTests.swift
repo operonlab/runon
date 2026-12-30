@@ -234,3 +234,16 @@ private func makeTempDir() throws -> URL {
   let same = AppleSpeechSource.stallReasonForDeviceChange(previous: "MacBook", next: "MacBook")
   #expect(same == "audio-config-changed")
 }
+
+@Test func anOlderLogIsNoLongerReadableByOthers() throws {
+  let dir = try makeTempDir()
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let url = dir.appending(path: "events.log")
+  try Data("1798577927.43\tstop\tmanual\n".utf8).write(to: url)
+  try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+  let log = EventLog(url: url)
+  log.write("launch")
+  log.flush()
+  let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+  #expect(mode == 0o600)
+}
