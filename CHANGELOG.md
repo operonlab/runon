@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.1] - 2026-12-30
 
 - When something goes wrong, the log now says why: what interrupted the microphone, which app did not take the
   text, what phonofix did, and whether Runon quit normally the last time. What you say and the words in your
