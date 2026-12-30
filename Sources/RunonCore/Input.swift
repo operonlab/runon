@@ -1,5 +1,6 @@
 public enum InputStatus: Sendable, Equatable {
-  case listening, stalled, recovered, stopped
+  case listening, recovered, stopped
+  case stalled(String)
   case failed(String)
 }
 

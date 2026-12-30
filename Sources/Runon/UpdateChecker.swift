@@ -33,6 +33,7 @@ import SwiftUI
   private(set) var lastCheckedAt: Date?
 
   var onAnnouncedChanged: ((String?) -> Void)?
+  var onChecked: ((UpdateCheckResult, Bool) -> Void)?
 
   private var failedAt: Date?
   private var timer: Timer?
@@ -212,6 +213,7 @@ import SwiftUI
     activeIsManual = false
     task = nil
     result = outcome
+    onChecked?(outcome, manual)
     switch outcome {
     case .failed:
       failedAt = Date()

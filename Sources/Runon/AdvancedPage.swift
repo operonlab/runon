@@ -3,6 +3,8 @@ import SwiftUI
 
 struct AdvancedPage: View {
   @Bindable var model: SettingsModel
+  @State private var copiedDiagnostics = false
+  @State private var resetCopyTask: Task<Void, Never>?
 
   var body: some View {
     Text("進階")
@@ -91,6 +93,34 @@ struct AdvancedPage: View {
         Spacer()
         Button("在 Finder 中顯示") {
           model.onOpenDataFolder()
+        }
+      }
+      .padding(.vertical, 10)
+
+      Divider()
+
+      HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text("問題紀錄")
+            .font(.system(size: 14, weight: .medium))
+          Text("只記發生什麼事，不記你講的內容")
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+        }
+        Spacer()
+        Button("在 Finder 中顯示") {
+          model.onOpenLogFolder()
+        }
+        Button(copiedDiagnostics ? String(localized: "已拷貝") : String(localized: "拷貝診斷資訊")) {
+          model.onCopyDiagnostics()
+          copiedDiagnostics = true
+          resetCopyTask?.cancel()
+          resetCopyTask = Task {
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled {
+              copiedDiagnostics = false
+            }
+          }
         }
       }
       .padding(.vertical, 10)

@@ -104,7 +104,13 @@ struct DictionaryEditorDraft: Identifiable, Equatable {
   var onToggleSoundFix: (Bool) -> Void = { _ in }
   var onDictionaryChanged: () -> Void = {}
   var onOpenDataFolder: () -> Void = {}
+  var onOpenLogFolder: () -> Void = {}
+  var onCopyDiagnostics: () -> Void = {}
+  var onLoginItemEvent: (String) -> Void = { _ in }
+  var onPermissionChanged: (String, Bool) -> Void = { _, _ in }
   var onRefreshSoundFix: () async -> SoundFixStatus = { .missing }
+  private var lastMicAuthorized: Bool?
+  private var lastAccessibilityTrusted: Bool?
 
   private var pollTask: Task<Void, Never>?
   private var isVisible = false
@@ -189,8 +195,18 @@ struct DictionaryEditorDraft: Identifiable, Equatable {
 
   func refreshPermissions() {
     guard !isPreview else { return }
-    micAuthorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-    accessibilityTrusted = CursorTarget.trusted(prompt: false)
+    let mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+    let ax = CursorTarget.trusted(prompt: false)
+    if let prev = lastMicAuthorized, prev != mic {
+      onPermissionChanged("microphone", mic)
+    }
+    if let prev = lastAccessibilityTrusted, prev != ax {
+      onPermissionChanged("accessibility", ax)
+    }
+    lastMicAuthorized = mic
+    lastAccessibilityTrusted = ax
+    micAuthorized = mic
+    accessibilityTrusted = ax
   }
 
   func refreshLoginItemStatus() {
@@ -222,8 +238,10 @@ struct DictionaryEditorDraft: Identifiable, Equatable {
       } else {
         try service.unregister()
       }
+      onLoginItemEvent("enabled=\(enable ? "true" : "false")")
     } catch {
       loginItemError = error.localizedDescription
+      onLoginItemEvent("action=\(enable ? "enable" : "disable") failed=1 \(EventLog.noteField(error.localizedDescription))")
     }
     refreshLoginItemStatus()
     if service.status == .requiresApproval {
